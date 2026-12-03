@@ -1,0 +1,30 @@
+// The DeckHA website: a hand-made front page and the documentation, built by Starlight.
+import starlight from "@astrojs/starlight";
+import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "astro/config";
+
+const REPOSITORY = "https://github.com/adrianoamalfi/deckha";
+
+export default defineConfig({
+  site: "https://adrianoamalfi.github.io",
+  base: "/deckha",
+  trailingSlash: "always",
+  devToolbar: { enabled: false },
+  integrations: [
+    starlight({
+      title: "DeckHA",
+      favicon: "/favicon.svg",
+      description: "Turn an Ulanzi D200X into a Home Assistant controller with a Raspberry Pi.",
+      social: [{ icon: "github", label: "GitHub", href: REPOSITORY }],
+      components: { Footer: "./src/components/Footer.astro" },
+      customCss: ["@fontsource-variable/inter", "./src/styles/docs.css"],
+      sidebar: [
+        { label: "Start", items: ["docs", "docs/getting-started", "docs/configuration", "docs/troubleshooting"] },
+        { label: "Use", items: ["docs/web-editor", "docs/keys", "docs/knobs", "docs/wide-window", "docs/pages", "docs/rest"] },
+        { label: "Home Assistant", items: ["docs/automations", "docs/safety"] },
+        { label: "Project", items: ["docs/status", "docs/development"] },
+      ],
+    }),
+  ],
+  vite: { plugins: [tailwindcss()] },
+});

@@ -1,0 +1,2 @@
+# udev rule — grant the deckha user access to the Ulanzi D200X
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2207", ATTRS{idProduct}=="0019", MODE="0660", GROUP="deckha"

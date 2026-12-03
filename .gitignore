@@ -1,0 +1,36 @@
+__pycache__/
+*.pyc
+*.egg-info/
+dist/
+build/
+.venv/
+*.egg
+.ruff_cache/
+
+# Private config (contains HA tokens)
+keys.yaml
+!examples/keys.yaml
+
+# OS image build artifacts
+image/work/
+image/output/
+*.img
+*.img.xz
+
+# Website build
+site/node_modules/
+site/dist/
+site/.astro/
+
+# IDE
+.vscode/
+.idea/
+
+# macOS
+.DS_Store
+
+# Local backups
+.scaffold-backup/
+
+# Locally installed agent skills
+.claude/skills/

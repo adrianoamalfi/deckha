@@ -1,0 +1,10 @@
+# DeckHA configuration. Created at installation: the web editor on port 8080 fills it in.
+# Every setting is described in examples/keys.yaml of the project.
+
+home_assistant:
+  url: "http://homeassistant.local:8123"
+  token: "YOUR_LONG_LIVED_ACCESS_TOKEN"
+
+brightness: 80
+
+keys:

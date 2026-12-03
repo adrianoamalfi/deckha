@@ -1,0 +1,182 @@
+---
+import "@fontsource-variable/inter";
+import "../styles/home.css";
+import Author from "../components/Author.astro";
+import Deck from "../components/Deck.astro";
+import { at } from "../lib/paths";
+
+const repository = "https://github.com/adrianoamalfi/deckha";
+const title = "DeckHA: an Ulanzi D200X as a Home Assistant controller";
+const description = "Real keys and knobs for Home Assistant: an Ulanzi D200X and a Raspberry Pi, with no computer left on.";
+
+const keys = [
+  { picture: "state-on", name: "On", text: "Filled, with the brightness." },
+  { picture: "state-off", name: "Off", text: "Dark, with an outlined icon." },
+  { picture: "state-wait", name: "Waiting", text: "Sent, not confirmed yet." },
+  { picture: "state-error", name: "Failed", text: "The command did not go through." },
+  { picture: "state-offline", name: "Offline", text: "Home Assistant is out of reach." },
+  { picture: "state-guarded", name: "Guarded", text: "A corner mark: hold for 1 s." },
+];
+
+const install = `sudo apt update && sudo apt install -y git
+git clone ${repository}.git
+cd deckha
+sudo ./install.sh`;
+
+const order = `actions:
+  - event: deckha_command
+    event_data:
+      command: notify
+      id: washer
+      title: Washer
+      message: Finished
+      seconds: 0`;
+
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#0e1013" />
+    <link rel="icon" href={at("favicon.svg")} type="image/svg+xml" />
+  </head>
+  <body>
+    <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:m-3 focus:rounded-lg focus:bg-on focus:px-4 focus:py-2 focus:text-ink">Skip to content</a>
+    <header class="wrap flex min-h-20 items-center justify-between gap-4">
+      <a href={at("")} class="text-xl font-extrabold">DeckHA</a>
+      <nav class="flex gap-4 font-semibold *:inline-flex *:min-h-11 *:items-center sm:gap-8" aria-label="Main">
+        <a href={at("docs/")} class="hover:text-on">Docs</a>
+        <a href="#install" class="hover:text-on">Install</a>
+        <a href={repository} class="hover:text-on">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="wrap grid items-center gap-12 py-10 lg:grid-cols-[5fr_7fr] lg:py-20">
+        <div>
+          <h1 class="text-5xl font-extrabold sm:text-6xl">Real keys for your smart home.</h1>
+          <p class="lead">DeckHA turns an Ulanzi D200X into a Home Assistant controller: thirteen keys with their own screens, a wide window and three knobs. A Raspberry Pi runs it, so no computer has to stay on.</p>
+          <div class="mt-8 flex flex-wrap gap-3">
+            <a class="action action-main" href="#install">Install it</a>
+            <a class="action action-quiet" href={at("docs/")}>Read the docs</a>
+          </div>
+          <p class="mt-5 text-sm text-dim">Free and open source (MIT). <a class="link" href="#early">Still in alpha</a>.</p>
+        </div>
+        <Deck />
+      </section>
+
+      <section class="bg-on text-ink" aria-labelledby="truth">
+        <div class="wrap py-16 sm:py-24">
+          <h2 id="truth" class="title">Each key shows the real state.</h2>
+          <p class="mt-5 max-w-[38rem] text-lg font-medium">What you see comes from Home Assistant. Press a key and it waits for the answer; if the command fails, or the connection is gone, the key tells you.</p>
+          <ul class="mt-12 grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 lg:grid-cols-6">
+            {keys.map((key) => (
+              <li>
+                <img class="rounded-2xl border-4 border-ink" src={at(`deck/${key.picture}.png`)} width="196" height="196" alt="" loading="lazy" />
+                <p class="mt-3 text-lg font-extrabold">{key.name}</p>
+                <p class="font-medium">{key.text}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <section class="wrap grid gap-12 py-16 sm:py-24 lg:grid-cols-2" aria-labelledby="knobs">
+        <div>
+          <h2 id="knobs" class="title">Turn a knob, watch the value.</h2>
+          <p class="lead">Dim a lamp, raise the volume, set the temperature or move a blind. The wide window follows your hand, then goes back to the clock, the music that is playing or the readings you picked.</p>
+          <p class="mt-6"><a class="link" href={at("docs/knobs/")}>Knobs</a> and <a class="link" href={at("docs/wide-window/")}>the wide window</a></p>
+        </div>
+        <div class="grid gap-4">
+          <img class="shot w-full" src={at("deck/window-dim-60.png")} width="458" height="196" alt="The wide window showing the desk lamp at 60% while its knob is turned" loading="lazy" />
+          <img class="shot w-full" src={at("deck/window-playing.png")} width="458" height="196" alt="The wide window showing a track with its cover, artist and progress" loading="lazy" />
+          <img class="shot w-full" src={at("deck/window-values.png")} width="458" height="196" alt="The wide window showing indoor temperature, humidity and weather" loading="lazy" />
+        </div>
+      </section>
+
+      <section class="border-y border-line bg-panel" aria-labelledby="orders">
+        <div class="wrap grid items-start gap-12 py-16 sm:py-24 lg:grid-cols-2">
+          <div>
+            <h2 id="orders" class="title">Your automations can <span class="text-mark">speak up</span>.</h2>
+            <p class="lead">Show a notice when the washer is done, bring up a page, mark a key, wake the screen or let it rest. Press the notice and your automation knows. These orders only change the deck, never the house.</p>
+            <div class="mt-8 flex items-center gap-4">
+              <img class="w-24 rounded-xl" src={at("deck/marked-11.png")} width="196" height="196" alt="A key with violet brackets on its corners" loading="lazy" />
+              <img class="shot min-w-0 flex-1" src={at("deck/window-notice.png")} width="458" height="196" alt="A notice on the wide window: Washer, finished, press to close" loading="lazy" />
+            </div>
+          </div>
+          <div class="min-w-0">
+            <pre class="code" tabindex="0" aria-label="Example automation actions"><code>{order}</code></pre>
+            <p class="mt-4 text-sm text-dim">The access token must belong to a Home Assistant administrator. <a class="link text-text" href={at("docs/automations/")}>All the orders</a></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="wrap py-16 sm:py-24" aria-labelledby="editor">
+        <h2 id="editor" class="title">Set it up in your browser.</h2>
+        <p class="lead">Type the code shown on the deck, pick a key and see how it will look before you save. Prefer files? <code>keys.yaml</code> is still yours to edit, and saving keeps your comments.</p>
+        <div class="mt-10 grid items-start gap-6 md:grid-cols-[1fr_15rem]">
+          <img class="shot" src={at("editor/key.webp")} width="2560" height="1720" alt="The web editor: the deck on the left, the settings of the Desk key on the right" loading="lazy" />
+          <img class="shot mx-auto max-w-60" src={at("editor/phone.webp")} width="780" height="1688" alt="The same editor on a phone" loading="lazy" />
+        </div>
+        <p class="mt-6"><a class="link" href={at("docs/web-editor/")}>The web editor</a></p>
+      </section>
+
+      <section id="install" class="border-t border-line" aria-labelledby="install-title">
+        <div class="wrap grid gap-12 py-16 sm:py-24 lg:grid-cols-2">
+          <div>
+            <h2 id="install-title" class="title">Three things you need.</h2>
+            <ul class="mt-8 divide-y divide-line border-y border-line">
+              <li class="py-4"><strong>Ulanzi D200X</strong><br /><span class="text-dim">13 keys, a wide window, 2 buttons, 3 knobs. USB.</span></li>
+              <li class="py-4"><strong>Raspberry Pi 3</strong>, 64-bit Raspberry Pi OS<br /><span class="text-dim">with a good power supply (5.1 V, 2.5 A).</span></li>
+              <li class="py-4"><strong>Home Assistant</strong> on your network<br /><span class="text-dim">and a long-lived access token.</span></li>
+            </ul>
+          </div>
+          <div class="min-w-0">
+            <h3 class="text-2xl font-extrabold">Install it on the Pi</h3>
+            <pre class="code mt-5" tabindex="0" aria-label="Installation commands"><code id="commands">{install}</code></pre>
+            <div class="mt-4 flex flex-wrap items-center gap-4">
+              <button type="button" class="action action-main cursor-pointer" id="copy">Copy commands</button>
+              <span role="status" id="copied" class="text-dim"></span>
+            </div>
+            <p class="mt-6 text-dim">The first time, the deck then shows an address. Open it, sign in, paste your token and choose your keys. <a class="link text-text" href={at("docs/getting-started/")}>Getting started</a></p>
+            <p class="mt-4 text-dim">Unlocking, alarm panels, opening valves and opening garage, gate or door covers are refused unless the key asks you to hold it. Scenes and scripts are not inspected: <a class="link text-text" href={at("docs/safety/")}>read about safety</a>.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="early" class="border-t border-line bg-panel" aria-labelledby="early-title">
+        <div class="wrap py-16 sm:py-20">
+          <h2 id="early-title" class="title">Early days.</h2>
+          <p class="lead">DeckHA is alpha software. It works with a real D200X, a Raspberry Pi 3 and Home Assistant, but it has not yet run for several days in a row or been installed on a freshly written SD card, other Pi models are untried, and some features, such as moving a blind from a knob, have only been checked in simulation.</p>
+          <p class="mt-8"><a class="action action-quiet" href={at("docs/status/")}>See what has been tested</a></p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="border-t border-line">
+      <div class="wrap py-10 text-sm text-dim">
+        <Author />
+        <p class="mt-6">DeckHA is open source under the <a class="link" href={`${repository}/blob/main/LICENSE`}>MIT licence</a>. It is not affiliated with or endorsed by Ulanzi or Home Assistant; the deck's protocol is reverse engineered. The pictures on this site are drawn by DeckHA itself from invented data.</p>
+      </div>
+    </footer>
+
+    <script>
+      document.getElementById("copy")!.addEventListener("click", async () => {
+        const told = document.getElementById("copied")!;
+        try {
+          await navigator.clipboard.writeText(document.getElementById("commands")!.textContent!);
+          told.textContent = "Copied.";
+        } catch {
+          told.textContent = "Select the commands and copy them by hand.";
+        }
+      });
+    </script>
+  </body>
+</html>

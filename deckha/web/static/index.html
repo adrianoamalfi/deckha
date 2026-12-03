@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeckHA</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="data:,">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <strong>DeckHA</strong>
+  <span id="status" role="status"></span>
+  <button type="button" id="settings" class="ghost small settings" hidden>Settings</button>
+  <button type="button" id="signout" class="ghost small" hidden>Sign out</button>
+</header>
+
+<main id="pair" hidden>
+  <h1>Sign in with a code from your deck</h1>
+  <p>The code appears on the wide window of the deck and lasts 2 minutes.</p>
+  <button type="button" id="ask" class="primary wide">Show the code on the deck</button>
+  <form id="code-form">
+    <label for="code">6-digit code</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+    <button class="ghost wide">Open the editor</button>
+  </form>
+  <p id="pair-message" class="message" role="alert"></p>
+</main>
+
+<main id="editor" hidden>
+  <section class="stage">
+    <p id="banner" class="banner" role="alert" hidden></p>
+    <nav id="pages" class="pages" aria-label="Pages"></nav>
+    <div id="page-menu" class="menu" hidden>
+      <button type="button" id="page-edit">Rename or remove…</button>
+      <button type="button" id="page-left">Move left</button>
+      <button type="button" id="page-right">Move right</button>
+      <button type="button" id="page-duplicate">Duplicate</button>
+    </div>
+    <p id="moving" class="moving" hidden><span></span> <button type="button" class="ghost small">Cancel</button></p>
+    <div class="deck">
+      <div id="grid" class="grid"></div>
+      <div class="controls">
+        <div class="group"><span>Buttons</span><div id="buttons"></div></div>
+        <div class="group"><span>Knobs</span><div id="dials"></div></div>
+      </div>
+    </div>
+    <p id="note" class="note"></p>
+    <div class="toast"><p id="told" class="told" role="status"></p><button type="button" id="undo" class="ghost small" hidden>Undo</button></div>
+    <button type="button" id="settings-below" class="ghost wide settings-below">Settings</button>
+  </section>
+
+  <aside id="inspector" aria-labelledby="title">
+    <div class="top">
+    <div class="head">
+      <span class="preview" id="key-preview" hidden><img id="preview" alt="Preview of the key, as drawn on the deck"></span>
+      <div class="heading"><h2 id="title">Nothing chosen</h2><small id="where"></small></div>
+      <button type="button" id="more" class="ghost small" aria-haspopup="true" aria-expanded="false" aria-controls="menu" aria-label="Move, copy and more" hidden>⋯</button>
+      <button type="button" id="close" class="ghost small">Close</button>
+    </div>
+    <div class="screen" id="screen" hidden><img id="window-preview" alt="Preview of the wide window" hidden><p id="window-why"></p></div>
+    </div>
+    <div id="menu" class="menu" hidden>
+      <button type="button" id="move">Move to…<small id="move-hint"></small></button>
+      <button type="button" id="copy">Copy to…<small>Keeps the original</small></button>
+    </div>
+
+    <datalist id="entities"></datalist>
+    <form id="key-form" hidden>
+      <fieldset>
+        <legend>What it does</legend>
+        <div class="seg">
+          <label><input type="radio" name="does" value="entity" checked><span>Entity</span></label>
+          <label><input type="radio" name="does" value="sub"><span>Open sub-page</span></label>
+          <label><input type="radio" name="does" value="page"><span>Change page</span></label>
+        </div>
+      </fieldset>
+
+      <div id="entity-part">
+        <label for="entity">Entity</label>
+        <input id="entity" list="entities" placeholder="Type a name or an id" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <small id="entity-hint"></small>
+        <div id="service-part">
+          <label for="service">Action</label>
+          <select id="service"></select>
+        </div>
+      </div>
+      <div id="sub-part">
+        <label for="sub-target">Sub-page</label>
+        <select id="sub-target"></select>
+        <small id="sub-hint"></small>
+      </div>
+      <div id="page-part">
+        <label for="page-target">Goes to</label>
+        <select id="page-target"></select>
+      </div>
+
+      <div id="entity-extras">
+        <fieldset id="hold-part">
+          <legend>How to press</legend>
+          <div class="seg">
+            <label><input type="radio" name="press-how" value="" checked><span>Tap</span></label>
+            <label><input type="radio" name="press-how" value="hold"><span>Hold 1 s</span></label>
+          </div>
+          <small id="hold-hint"></small>
+        </fieldset>
+        <img id="held-preview" class="held" alt="The key while it is held" hidden>
+
+        <fieldset>
+          <legend>Look</legend>
+          <div class="pick">
+            <label><input type="radio" name="style" value="" checked><span><img id="thumb-tile" alt="">Icon</span></label>
+            <label><input type="radio" name="style" value="gauge"><span><img id="thumb-gauge" alt="">Level</span></label>
+          </div>
+          <small id="style-hint"></small>
+        </fieldset>
+      </div>
+
+      <details id="naming">
+        <summary>Label and icon<span id="naming-sum"></span></summary>
+        <label for="label">Label</label>
+        <input id="label" maxlength="100" autocomplete="off">
+        <small id="label-hint"></small>
+
+        <label for="icon">Icon</label>
+        <input id="icon" placeholder="Default. Type to search, e.g. lamp" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div id="icons" class="icons"></div>
+        <small id="icon-hint"></small>
+      </details>
+
+      <details>
+        <summary>Parts shown and their order<span id="parts-sum"></span></summary>
+        <fieldset id="parts">
+          <legend>On the key, from the top</legend>
+          <div class="part" data-part="state">
+            <label class="switch"><span>State or value</span><input type="checkbox" checked></label>
+            <button type="button" class="ghost small up" aria-label="Move state or value up">↑</button>
+            <button type="button" class="ghost small down" aria-label="Move state or value down">↓</button>
+          </div>
+          <div class="part" data-part="icon">
+            <label class="switch"><span>Icon</span><input type="checkbox" checked></label>
+            <button type="button" class="ghost small up" aria-label="Move icon up">↑</button>
+            <button type="button" class="ghost small down" aria-label="Move icon down">↓</button>
+          </div>
+          <div class="part" data-part="label">
+            <label class="switch"><span>Label</span><input type="checkbox" checked></label>
+            <button type="button" class="ghost small up" aria-label="Move label up">↑</button>
+            <button type="button" class="ghost small down" aria-label="Move label down">↓</button>
+          </div>
+          <small>Warnings such as OFFLINE or ERROR are always shown.</small>
+        </fieldset>
+      </details>
+
+      <p class="message" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="ghost remove">Remove key</button>
+        <button class="primary save">Save to deck</button>
+      </div>
+    </form>
+
+    <form id="dial-form" hidden>
+      <p id="dial-own" class="intro"></p>
+      <label for="turn">Turning adjusts</label>
+      <input id="turn" list="turnables" placeholder="A light, player, thermostat or cover" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <datalist id="turnables"></datalist>
+      <small id="turn-hint"></small>
+
+      <label for="step">Step for each notch</label>
+      <input id="step" type="number" min="0.1" max="1000" step="any" inputmode="decimal">
+
+      <fieldset>
+        <legend>Pushing the knob</legend>
+        <div class="seg">
+          <label><input type="radio" name="press" value="same" checked><span>Same entity</span></label>
+          <label><input type="radio" name="press" value="other"><span>Another</span></label>
+          <label><input type="radio" name="press" value="none"><span>Nothing</span></label>
+        </div>
+      </fieldset>
+
+      <div id="press-other">
+        <label for="press-entity">Pushing acts on</label>
+        <input id="press-entity" list="entities" placeholder="Type a name or an id" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <small id="press-hint"></small>
+      </div>
+
+      <label for="dial-label">Label</label>
+      <input id="dial-label" maxlength="100" autocomplete="off">
+      <small>Shown on the wide window while turning. Empty: the name from Home Assistant</small>
+
+      <label for="dial-icon">Icon</label>
+      <input id="dial-icon" placeholder="Default. Type to search, e.g. lamp" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div id="dial-icons" class="icons"></div>
+      <small id="dial-icon-hint"></small>
+
+      <fieldset id="dial-hold-part">
+          <legend>How to push</legend>
+          <div class="seg">
+            <label><input type="radio" name="dial-press-how" value="" checked><span>Push</span></label>
+            <label><input type="radio" name="dial-press-how" value="hold"><span>Hold 1 s</span></label>
+          </div>
+          <small id="dial-hold-hint"></small>
+        </fieldset>
+
+      <p class="message" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="ghost remove">Remove knob</button>
+        <button class="primary save">Save to deck</button>
+      </div>
+    </form>
+
+    <form id="button-form" hidden>
+      <p id="button-own" class="intro"></p>
+      <fieldset>
+        <legend>What it does</legend>
+        <div class="seg">
+          <label><input type="radio" name="button-does" value="entity" checked><span>Entity</span></label>
+          <label><input type="radio" name="button-does" value="sub"><span>Open sub-page</span></label>
+          <label><input type="radio" name="button-does" value="page"><span>Change page</span></label>
+        </div>
+      </fieldset>
+      <div id="button-entity-part">
+        <label for="button-entity">Entity</label>
+        <input id="button-entity" list="entities" placeholder="Type a name or an id" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <small id="button-entity-hint"></small>
+        <div id="button-service-part">
+          <label for="button-service">Action</label>
+          <select id="button-service"></select>
+        </div>
+      </div>
+      <div id="button-sub-part">
+        <label for="button-sub-target">Sub-page</label>
+        <select id="button-sub-target"></select>
+        <small id="button-sub-hint"></small>
+      </div>
+      <div id="button-page-part">
+        <label for="button-page-target">Goes to</label>
+        <select id="button-page-target"></select>
+      </div>
+
+      <label for="button-label">Label</label>
+      <input id="button-label" maxlength="100" autocomplete="off">
+      <small>The button has no screen: the label only helps you here</small>
+
+      <div id="button-entity-extras">
+        <fieldset id="button-hold-part">
+          <legend>How to press</legend>
+          <div class="seg">
+            <label><input type="radio" name="button-press-how" value="" checked><span>Tap</span></label>
+            <label><input type="radio" name="button-press-how" value="hold"><span>Hold 1 s</span></label>
+          </div>
+          <small id="button-hold-hint"></small>
+        </fieldset>
+      </div>
+
+      <p class="message" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="ghost remove">Remove button</button>
+        <button class="primary save">Save to deck</button>
+      </div>
+    </form>
+
+    <p id="fixed-view" class="intro" hidden>The first key of a sub-page always goes back to the page it was opened from. The deck also goes back by itself after 30 seconds without a touch.</p>
+
+    <form id="window-form" hidden>
+      <div class="seg shows">
+        <label><input type="radio" name="show" value="clock"><span>Clock</span></label>
+        <label><input type="radio" name="show" value="playing"><span>Now playing</span></label>
+        <label><input type="radio" name="show" value="values"><span>Values</span></label>
+      </div>
+      <small>Which view to preview. On the deck, pressing the window goes round the views switched on.</small>
+
+      <h3 id="this-page">This page</h3>
+      <label for="preferred">On arriving here, show</label>
+      <select id="preferred"></select>
+
+      <label class="switch" id="own-part">
+        <span>Own values<small>Off: those of the first page</small></span>
+        <input type="checkbox" id="own">
+      </label>
+
+      <datalist id="readables"></datalist>
+      <div id="values">
+        <details class="value">
+          <summary>Value 1<span id="value-1-sum"></span></summary>
+          <label for="value-1">Entity</label>
+          <input id="value-1" list="readables" placeholder="A sensor, weather, thermostat…" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <small id="value-1-hint"></small>
+          <div id="value-1-more">
+            <label for="value-1-label">Name on the window</label>
+            <input id="value-1-label" maxlength="100" autocomplete="off">
+            <div class="range">
+              <label for="value-1-min">Level from<input id="value-1-min" type="number" step="any" inputmode="decimal" placeholder="automatic"></label>
+              <label for="value-1-max">to<input id="value-1-max" type="number" step="any" inputmode="decimal" placeholder="automatic"></label>
+            </div>
+          </div>
+        </details>
+        <details class="value">
+          <summary>Value 2<span id="value-2-sum"></span></summary>
+          <label for="value-2">Entity</label>
+          <input id="value-2" list="readables" placeholder="A sensor, weather, thermostat…" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <small id="value-2-hint"></small>
+          <div id="value-2-more">
+            <label for="value-2-label">Name on the window</label>
+            <input id="value-2-label" maxlength="100" autocomplete="off">
+            <div class="range">
+              <label for="value-2-min">Level from<input id="value-2-min" type="number" step="any" inputmode="decimal" placeholder="automatic"></label>
+              <label for="value-2-max">to<input id="value-2-max" type="number" step="any" inputmode="decimal" placeholder="automatic"></label>
+            </div>
+          </div>
+        </details>
+        <details class="value">
+          <summary>Value 3<span id="value-3-sum"></span></summary>
+          <label for="value-3">Entity</label>
+          <input id="value-3" list="readables" placeholder="A sensor, weather, thermostat…" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <small id="value-3-hint"></small>
+          <div id="value-3-more">
+            <label for="value-3-label">Name on the window</label>
+            <input id="value-3-label" maxlength="100" autocomplete="off">
+            <div class="range">
+              <label for="value-3-min">Level from<input id="value-3-min" type="number" step="any" inputmode="decimal" placeholder="automatic"></label>
+              <label for="value-3-max">to<input id="value-3-max" type="number" step="any" inputmode="decimal" placeholder="automatic"></label>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <fieldset>
+        <legend>Values drawn as</legend>
+        <div class="pick wide-pick">
+          <label id="style-same"><input type="radio" name="values-style" value=""><span>As on the first page</span></label>
+          <label id="style-numbers"><input type="radio" name="values-style" value="numbers"><span><img id="thumb-numbers" alt="">Numbers</span></label>
+          <label id="style-arcs"><input type="radio" name="values-style" value="arcs"><span><img id="thumb-arcs" alt="">Arcs</span></label>
+          <label id="style-bars"><input type="radio" name="values-style" value="bars"><span><img id="thumb-bars" alt="">Bars</span></label>
+          <label id="style-big"><input type="radio" name="values-style" value="big"><span><img id="thumb-big" alt="">One large (value 1)</span></label>
+        </div>
+        <small id="values-style-hint"></small>
+      </fieldset>
+
+      <h3>All pages</h3>
+      <fieldset>
+        <legend>Views the window goes round</legend>
+        <label class="switch"><span>Clock<small>The deck's own</small></span><input type="checkbox" name="view" value="clock"></label>
+        <label class="switch"><span>Now playing<small>Takes the window by itself when music starts</small></span><input type="checkbox" name="view" value="playing"></label>
+        <label class="switch"><span>Values<small>Up to three for each page</small></span><input type="checkbox" name="view" value="values"></label>
+      </fieldset>
+
+      <label for="player">Media player</label>
+      <select id="player"></select>
+      <small id="player-hint"></small>
+
+      <small>A knob, the sign-in code and notices take the window for a moment.</small>
+      <p class="message" role="alert"></p>
+      <div class="actions">
+        <button class="primary save">Save to deck</button>
+      </div>
+    </form>
+
+    <form id="page-form" hidden>
+      <label for="page-title">Name</label>
+      <input id="page-title" maxlength="100" autocomplete="off">
+      <small id="page-title-hint"></small>
+
+      <fieldset id="page-kind">
+        <legend>Kind</legend>
+        <div class="seg">
+          <label><input type="radio" name="kind" value="" checked><span>Page</span></label>
+          <label><input type="radio" name="kind" value="sub"><span>Sub-page</span></label>
+        </div>
+        <small>Next and previous go round the pages. A sub-page is opened by a key, and its first key goes back.</small>
+      </fieldset>
+
+      <p class="message" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="ghost remove">Remove page</button>
+        <button class="primary save">Save</button>
+      </div>
+    </form>
+
+    <div id="settings-view" hidden>
+      <p id="setup-intro" class="intro" hidden></p>
+      <form id="brightness-form">
+        <label for="brightness">Brightness <output id="brightness-value" for="brightness"></output></label>
+        <input type="range" id="brightness" min="0" max="100">
+        <p class="message" role="alert"></p>
+      </form>
+
+      <form id="behaviour-form" novalidate>
+        <h3>Screen rest</h3>
+        <label class="switch"><span>Rest the screen<small>Dim it, and later switch it off</small></span><input type="checkbox" id="rest"></label>
+        <div id="rest-part">
+          <div class="range">
+            <label for="rest-after">Dim after<input id="rest-after" type="number" min="0.1" step="any" inputmode="decimal" placeholder="never"></label>
+            <label for="rest-off">then off after<input id="rest-off" type="number" min="0.1" step="any" inputmode="decimal" placeholder="never"></label>
+          </div>
+          <small>Minutes without a touch. The second time counts from the dimming.</small>
+          <label for="rest-dim">Brightness while dimmed <output id="rest-dim-value" for="rest-dim"></output></label>
+          <input type="range" id="rest-dim" min="0" max="100">
+          <small>At 0 the screen goes dark, and the first touch only wakes it.</small>
+          <div class="range">
+            <label for="quiet-from">Quiet from<input id="quiet-from" type="time"></label>
+            <label for="quiet-to">to<input id="quiet-to" type="time"></label>
+          </div>
+          <small>Optional. In quiet hours the screen rests straight away; a touch wakes it for a minute.</small>
+          <label for="quiet-entity">Quiet also while this entity</label>
+          <input id="quiet-entity" list="readables" placeholder="Optional, e.g. a night mode" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <small id="quiet-entity-hint"></small>
+          <div id="quiet-state-part">
+            <label for="quiet-state">is in the state</label>
+            <input id="quiet-state" autocomplete="off" autocapitalize="off" spellcheck="false">
+          </div>
+        </div>
+
+        <h3>Pages by themselves</h3>
+        <label for="home-after">Back to the first page after</label>
+        <input id="home-after" type="number" min="0.1" step="any" inputmode="decimal" placeholder="never">
+        <small>Minutes without a touch. A sub-page already goes back after 30 seconds.</small>
+        <fieldset>
+          <legend>Automatic pages</legend>
+          <div id="rules"></div>
+          <button type="button" class="ghost wide" id="add-rule">+ Add a rule</button>
+          <small>While an entity is in a state, the deck shows a page, then goes back. The first rule that holds wins. A page waits until the deck has not been touched for 10 seconds.</small>
+        </fieldset>
+        <p class="message" role="alert"></p>
+        <button class="primary wide save">Save rest and pages</button>
+      </form>
+
+      <form id="connection-form" novalidate>
+        <h3>Home Assistant</h3>
+        <label for="url">Home Assistant address</label>
+        <input id="url" type="url" placeholder="http://homeassistant.local:8123" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <label for="token">Access token</label>
+        <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <small>Never shown again. Needed again if you change the address.</small>
+        <p class="message" role="alert"></p>
+        <button class="primary wide save">Test and save</button>
+      </form>
+
+      <section id="orders">
+        <h3>From automations</h3>
+        <p id="orders-state" role="status"></p>
+        <small>Automations can show a notice or a page, point out a key, and wake or rest the screen. They send the event <code>deckha_command</code>; the documentation has examples.</small>
+      </section>
+    </div>
+  </aside>
+</main>
+<template id="rule-template">
+  <div class="rule" role="group">
+    <label>When<input class="rule-entity" list="readables" placeholder="Type a name or an id" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <small class="rule-hint"></small>
+    <div class="range">
+      <label>is<input class="rule-state" placeholder="e.g. playing" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>show<select class="rule-page"></select></label>
+    </div>
+    <button type="button" class="ghost small rule-remove">Remove rule</button>
+  </div>
+</template>
+</body>
+</html>

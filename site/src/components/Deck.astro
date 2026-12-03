@@ -1,0 +1,175 @@
+---
+// A deck that can be tried. Every picture was drawn by DeckHA's own renderer
+// (scripts/render_images.py); only the deck's clock is drawn by the page.
+import { at } from "../lib/paths";
+
+const toggles: Record<number, string> = { 0: "Desk lamp", 1: "Ceiling lamp", 4: "Coffee", 6: "Fan" };
+const others: Record<number, string> = {
+  2: "Lamps, opens a sub-page", 3: "Movie night scene", 5: "Blind, open", 7: "Heating, 20.5 degrees",
+  8: "Speaker, 34%", 9: "Play or pause music", 10: "Climate page", 11: "Vacuum", 12: "Garage, closed, acts only when held",
+};
+const active = [0, 1, 2, 3, 4, 6, 9, 11]; // keys that act on one of the pages shown here
+---
+
+<figure class="m-0" id="demo" data-base={at("deck/")}>
+  <div class="deck">
+    <div class="keys">
+      {Array.from({ length: 13 }, (_, key) => {
+        const label = toggles[key] ? `${toggles[key]}, off` : others[key];
+        const picture = <img src={at(`deck/off-${key}.png`)} width="196" height="196" alt="" />;
+        return active.includes(key)
+          ? <button type="button" class="key" data-key={key} data-name={toggles[key]} aria-label={label}>{picture}</button>
+          : <div class="key" data-key={key} role="img" aria-label={label}>{picture}</div>;
+      })}
+      <button type="button" class="screen" id="screen" aria-label="Wide window: the deck's clock. Press for the next view.">
+        <span class="clock" id="clock" aria-hidden="true">
+          <span class="text-[17cqw]" id="time">10:24</span>
+          <span class="text-[6cqw] font-medium text-dim">the deck's own clock</span>
+        </span>
+        <img id="view" alt="" width="458" height="196" hidden />
+      </button>
+    </div>
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
+      <div class="flex gap-3" aria-hidden="true"><span class="hard"></span><span class="hard"></span></div>
+      <div class="flex items-center gap-2 sm:gap-3">
+        <div class="flex items-center gap-1 rounded-full border border-line p-1">
+          <button type="button" class="turn" data-turn="-10" aria-label="Turn the Desk knob down">−</button>
+          <span class="text-sm font-bold" aria-hidden="true">Desk knob</span>
+          <button type="button" class="turn" data-turn="10" aria-label="Turn the Desk knob up">+</button>
+        </div>
+        <span class="knob max-sm:hidden" aria-hidden="true">◉</span>
+        <span class="knob max-sm:hidden" aria-hidden="true">◉</span>
+      </div>
+    </div>
+  </div>
+  <figcaption class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-dim">
+    <span class="max-w-md">Try it: press a lamp, open <em>Lamps</em>, press the wide window, turn the Desk knob. Pictures drawn by DeckHA's renderer from invented data.</span>
+    <button type="button" class="action action-quiet cursor-pointer text-text" id="send">Send it a notice</button>
+  </figcaption>
+  <p class="mt-2 min-h-6 text-sm text-mark" id="said" role="status"></p>
+</figure>
+
+<script>
+  const demo = document.getElementById("demo")!;
+  const base = demo.dataset.base!;
+  const keys = [...demo.querySelectorAll<HTMLElement>("[data-key]")];
+  const screen = document.getElementById("screen")!;
+  const view = document.getElementById("view") as HTMLImageElement;
+  const clock = document.getElementById("clock")!;
+  const said = document.getElementById("said")!;
+
+  const names: Record<number, string> = { 1: "Sofa lamp", 2: "Shelf lamp", 3: "Hallway lamp" };
+  const first = keys.map((key) => key.getAttribute("aria-label")!);
+  const lit = new Set<number>(); // first page
+  const lamps = new Set<number>(); // sub-page
+  let page: "home" | "lamps" = "home";
+  let level = 70;
+  let music = false;
+  let notice = false;
+  let chosen: "clock" | "values" | "playing" = "clock";
+  let knob = 0; // timer while the knob panel is up
+
+  const say = (text: string) => (said.textContent = text);
+
+  function picture(key: number): string {
+    if (page === "lamps") return `lamps-${lamps.has(key) ? "on" : "off"}-${key}`;
+    if (key === 0 && lit.has(0)) return `dim-${level}-0`;
+    if (key === 11 && notice) return "marked-11";
+    if ((key === 8 || key === 9) && music) return `music-${key}`;
+    return `${lit.has(key) ? "on" : "off"}-${key}`;
+  }
+
+  function label(key: number): string {
+    if (page === "lamps") {
+      if (key === 0) return "Back";
+      return names[key] ? `${names[key]}, ${lamps.has(key) ? "on" : "off"}` : "Empty key";
+    }
+    const name = keys[key].dataset.name;
+    if (!name) return key === 11 && notice ? "Vacuum, highlighted by an automation" : first[key];
+    return `${name}, ${lit.has(key) ? "on" : "off"}`;
+  }
+
+  function draw() {
+    keys.forEach((element, key) => {
+      element.querySelector("img")!.src = `${base}${picture(key)}.png`;
+      element.setAttribute("aria-label", label(key));
+      if (element instanceof HTMLButtonElement) {
+        element.disabled = page === "lamps" ? key > 3 : key === 11 && !notice; // nothing to do there
+      }
+    });
+    const shown = knob ? `dim-${level}` : notice ? "notice" : chosen === "clock" ? "" : chosen;
+    view.hidden = !shown;
+    clock.hidden = Boolean(shown);
+    if (shown) view.src = `${base}window-${shown}.png`;
+    const words: Record<string, string> = {
+      "": "the deck's clock", notice: "notice: Washer, finished. Press to close",
+      values: "indoor 21.4 degrees, humidity 48%, outside 9 degrees", playing: "now playing: Northern Lights",
+    };
+    screen.setAttribute("aria-label", `Wide window: ${knob ? `Desk brightness ${level}%` : words[shown]}.`);
+  }
+
+  function press(key: number) {
+    if (page === "lamps") {
+      if (key === 0) page = "home";
+      else if (names[key]) lamps.has(key) ? lamps.delete(key) : lamps.add(key);
+    } else if (key === 2) page = "lamps";
+    else if (key === 9) {
+      music = !music;
+      chosen = music ? "playing" : "clock";
+      say(music ? "Music started: it takes the wide window." : "Music paused: the window is given back.");
+    } else if (key === 3) say("Movie night: the scene is activated.");
+    else if (key === 11 && notice) {
+      notice = false;
+    } else if (keys[key].dataset.name) lit.has(key) ? lit.delete(key) : lit.add(key);
+    draw();
+  }
+
+  keys.forEach((element, key) => element.addEventListener("click", () => press(key)));
+  draw();
+
+  screen.addEventListener("click", () => {
+    if (knob) {
+      clearTimeout(knob);
+      knob = 0;
+    } else if (notice) {
+      notice = false;
+      say("Home Assistant receives deckha_event: notice_pressed. Your automation decides what happens.");
+    } else {
+      const round = music ? (["playing", "clock", "values"] as const) : (["clock", "values"] as const);
+      chosen = round[((round as readonly string[]).indexOf(chosen) + 1) % round.length];
+    }
+    draw();
+  });
+
+  demo.querySelectorAll<HTMLElement>("[data-turn]").forEach((button) =>
+    button.addEventListener("click", () => {
+      level = Math.min(100, Math.max(20, level + Number(button.dataset.turn)));
+      lit.add(0);
+      clearTimeout(knob);
+      knob = window.setTimeout(() => { knob = 0; draw(); }, 2500);
+      draw();
+    }),
+  );
+
+  document.getElementById("send")!.addEventListener("click", () => {
+    notice = true;
+    page = "home";
+    clearTimeout(knob);
+    knob = 0;
+    say("An automation sent a notice and highlighted a key. Press the wide window.");
+    draw();
+  });
+
+  const time = () => (document.getElementById("time")!.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }));
+  time();
+  setInterval(time, 10_000);
+
+  // Fetch the other pictures once the page is up, so that a press answers at once.
+  addEventListener("load", () => {
+    const all = [..."0146"].map((key) => `on-${key}`);
+    for (let n = 20; n <= 100; n += 10) all.push(`dim-${n}-0`, `window-dim-${n}`);
+    for (let key = 0; key < 13; key++) all.push(`lamps-off-${key}`);
+    all.push("lamps-on-1", "lamps-on-2", "lamps-on-3", "marked-11", "music-8", "music-9", "window-values", "window-playing", "window-notice");
+    for (const name of all) new Image().src = `${base}${name}.png`;
+  });
+</script>

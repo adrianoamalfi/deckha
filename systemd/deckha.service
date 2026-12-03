@@ -1,0 +1,53 @@
+[Unit]
+Description=DeckHA — Ulanzi D200X to Home Assistant bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/deckha -c /etc/deckha/keys.yaml
+Restart=always
+RestartSec=5
+# DeckHA reports that it is working; a frozen one is killed and started again.
+WatchdogSec=30
+# Exit status 3: rejected access token. Retrying could get this host banned.
+RestartPreventExitStatus=3
+User=deckha
+Group=deckha
+StandardOutput=journal
+StandardError=journal
+
+# DeckHA needs the network, the deck and its own configuration folder: nothing else.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/etc/deckha
+ProtectHome=true
+PrivateTmp=true
+DevicePolicy=closed
+DeviceAllow=char-hidraw rw
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=all
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# A refused call is an error DeckHA can report, not a kill.
+SystemCallErrorNumber=EPERM
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

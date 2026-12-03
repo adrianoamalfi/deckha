@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deckha"
+version = "0.1.0"
+description = "Bridge Ulanzi D200X to Home Assistant on Raspberry Pi"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "Adriano Amalfi" }]
+keywords = ["ulanzi", "d200x", "home-assistant", "raspberry-pi", "stream-deck"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Home Automation",
+]
+dependencies = [
+    "hidapi>=0.14",
+    "aiohttp>=3.9",
+    "Pillow>=10.1",
+    "pyyaml>=6.0",
+    "websockets>=13.0",
+    "ruamel.yaml>=0.18",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff"]
+
+[project.scripts]
+deckha = "deckha.cli:main"
+
+[project.urls]
+Repository = "https://github.com/adrianoamalfi/deckha"
+Documentation = "https://adrianoamalfi.github.io/deckha/docs/"
+Changelog = "https://github.com/adrianoamalfi/deckha/blob/main/CHANGELOG.md"
+
+[tool.setuptools.packages.find]
+include = ["deckha*"]
+
+[tool.setuptools.package-data]
+deckha = ["assets/*", "web/static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = [".", "tests"]
+extend-exclude = [".claude", ".scaffold-backup", "site/node_modules"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]

@@ -1,0 +1,49 @@
+/* The colours of the deck, on the documentation. */
+:root {
+  --sl-font: "Inter Variable", system-ui, sans-serif;
+  --sl-color-accent-low: #3a2a06;
+  --sl-color-accent: #b87d00;
+  --sl-color-accent-high: #ffd98a;
+  --sl-color-bg: #0e1013;
+  --sl-color-bg-nav: #121519;
+  --sl-color-bg-sidebar: #121519;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #ffe7b3;
+  --sl-color-accent: #8a5800;
+  --sl-color-accent-high: #4d3100;
+  --sl-color-bg: #ffffff;
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-bg-sidebar: #ffffff;
+}
+
+/* Pictures drawn by DeckHA: dark screens, framed so that they stand out on both themes. */
+.sl-markdown-content img.screen,
+.sl-markdown-content img.shot {
+  height: auto;
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.75rem;
+  background: #000;
+}
+.sl-markdown-content img.shot.narrow { max-width: 16rem; }
+.sl-markdown-content .pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+}
+.sl-markdown-content .pictures figure {
+  margin: 0;
+  max-width: 100%;
+}
+.sl-markdown-content .pictures figcaption,
+.sl-markdown-content figure.wide figcaption {
+  margin-top: 0.5rem;
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-2);
+}
+.sl-markdown-content table img.screen {
+  width: 4.5rem;
+  max-width: none;
+  border-radius: 0.5rem;
+}
+.sl-markdown-content table:has(img.screen) td { vertical-align: middle; }

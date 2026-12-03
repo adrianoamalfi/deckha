@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+/* The colours of the deck: the same tokens DeckHA draws with. */
+@theme {
+  --color-bg: #0e1013;
+  --color-panel: #171a1f;
+  --color-raise: #262c35;
+  --color-line: #333a45;
+  --color-ink: #181204;
+  --color-text: #f5f7fa;
+  --color-dim: #a2aab5;
+  --color-on: #ffba34;
+  --color-mark: #de78ff;
+  --color-focus: #5cacff;
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { @apply bg-bg text-text font-sans antialiased; line-height: 1.6; }
+  h1, h2, h3 { text-wrap: balance; line-height: 1.05; letter-spacing: -0.025em; }
+  p { text-wrap: pretty; }
+  :focus-visible { outline: 3px solid var(--color-focus); outline-offset: 3px; }
+  img { display: block; max-width: 100%; height: auto; }
+}
+
+@layer components {
+  .wrap { @apply mx-auto w-full max-w-6xl px-5 sm:px-8; }
+  .title { @apply text-4xl font-extrabold sm:text-5xl; }
+  .lead { @apply mt-5 max-w-[34rem] text-lg text-dim; }
+  .action { @apply inline-flex min-h-12 items-center justify-center rounded-xl px-6 font-bold; }
+  .action-main { @apply bg-on text-ink hover:brightness-110; }
+  .action-quiet { @apply border border-line hover:bg-raise; }
+  .link { @apply underline decoration-on decoration-2 underline-offset-4 hover:text-on; }
+
+  /* The deck replica */
+  .deck { @apply w-full rounded-[1.1rem] border border-line bg-black p-2 sm:p-4; box-shadow: 0 2px 0 #000; }
+  .keys { @apply grid grid-cols-5 gap-1.5 sm:gap-3; }
+  .key { @apply relative block aspect-square w-full overflow-hidden rounded-lg bg-bg sm:rounded-xl; }
+  .key img { @apply size-full; }
+  button.key:enabled { @apply cursor-pointer transition-transform duration-150 ease-out hover:brightness-125 active:scale-95; }
+  .screen { @apply col-span-2 overflow-hidden rounded-lg bg-bg sm:rounded-xl; aspect-ratio: 458 / 196; }
+  button.screen { @apply cursor-pointer hover:brightness-125; }
+  .screen img { @apply size-full object-cover; }
+  .clock { @apply flex size-full flex-col items-center justify-center font-bold tabular-nums; container-type: inline-size; }
+  .knob { @apply flex size-11 items-center justify-center rounded-full border border-line bg-raise text-xl sm:size-14; }
+  .turn { @apply flex size-11 cursor-pointer items-center justify-center rounded-full border border-line text-2xl hover:bg-raise; }
+  .hard { @apply h-8 w-11 rounded-md border border-line bg-raise sm:w-14; }
+
+  .shot { @apply overflow-hidden rounded-xl border border-line; }
+  .code { @apply overflow-x-auto rounded-xl border border-line bg-black p-5 text-sm leading-relaxed; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { transition: none !important; }
+}
