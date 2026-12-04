@@ -25,6 +25,11 @@ for (const page of pages) {
       if (/^(mailto:|data:)/.test(value)) continue;
       const url = new URL(value.replaceAll("&amp;", "&"), here);
       if (url.host !== "site") {
+        const ulanziProductImage =
+          loads &&
+          url.hostname === "www.ulanzi.de" &&
+          /\.(avif|gif|jpe?g|png|webp)$/i.test(url.pathname);
+        if (ulanziProductImage) continue;
         if (loads) problems.push(`${here.pathname}: loads ${value} from another host`);
         continue;
       }
