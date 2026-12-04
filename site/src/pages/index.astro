@@ -4,10 +4,13 @@ import "../styles/home.css";
 import Author from "../components/Author.astro";
 import Deck from "../components/Deck.astro";
 import { at } from "../lib/paths";
+import brandLogo from "../assets/brand/deckha-lockup-dark.png";
 
 const repository = "https://github.com/adrianoamalfi/deckha";
-const title = "DeckHA: an Ulanzi D200X as a Home Assistant controller";
-const description = "Real keys and knobs for Home Assistant: an Ulanzi D200X and a Raspberry Pi, with no computer left on.";
+const productPage = "https://www.ulanzi.de/it/products/d200x-creative-deck?variant=42163985940535";
+const release = "v0.1.0";
+const title = "DeckHA — Open-source control deck for Home Assistant";
+const description = "An independent, open-source bridge that turns the Ulanzi D200X into a physical control deck for Home Assistant.";
 
 const keys = [
   { picture: "state-on", name: "On", text: "Filled, with the brightness." },
@@ -19,7 +22,7 @@ const keys = [
 ];
 
 const install = `sudo apt update && sudo apt install -y git
-git clone ${repository}.git
+git clone --branch ${release} --depth 1 ${repository}.git
 cd deckha
 sudo ./install.sh`;
 
@@ -45,13 +48,20 @@ const order = `actions:
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta name="theme-color" content="#0e1013" />
-    <link rel="icon" href={at("favicon.svg")} type="image/svg+xml" />
+    <link rel="icon" href={at("brand/deckha-favicon.svg")} type="image/svg+xml" />
+    <link rel="icon" href={at("favicon.ico")} type="image/x-icon" />
+    <link rel="icon" href={at("brand/deckha-icon-32.png")} type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href={at("brand/deckha-app-icon-180.png")} sizes="180x180" />
+    <link rel="manifest" href={at("site.webmanifest")} />
   </head>
   <body>
     <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:m-3 focus:rounded-lg focus:bg-on focus:px-4 focus:py-2 focus:text-ink">Skip to content</a>
-    <header class="wrap flex min-h-20 items-center justify-between gap-4">
-      <a href={at("")} class="text-xl font-extrabold">DeckHA</a>
-      <nav class="flex gap-4 font-semibold *:inline-flex *:min-h-11 *:items-center sm:gap-8" aria-label="Main">
+    <header class="site-header wrap flex min-h-20 items-center justify-between gap-4">
+      <a href={at("")} class="brand-lockup" aria-label="DeckHA home">
+        <img src={brandLogo.src} alt="DeckHA" width="1920" height="590" />
+      </a>
+      <nav class="site-nav flex gap-4 font-semibold *:inline-flex *:min-h-11 *:items-center sm:gap-8" aria-label="Main">
+        <a href="#device" class="hover:text-on">The D200X</a>
         <a href={at("docs/")} class="hover:text-on">Docs</a>
         <a href="#install" class="hover:text-on">Install</a>
         <a href={repository} class="hover:text-on">GitHub</a>
@@ -59,23 +69,74 @@ const order = `actions:
     </header>
 
     <main id="main">
-      <section class="wrap grid items-center gap-12 py-10 lg:grid-cols-[5fr_7fr] lg:py-20">
-        <div>
-          <h1 class="text-5xl font-extrabold sm:text-6xl">Real keys for your smart home.</h1>
-          <p class="lead">DeckHA turns an Ulanzi D200X into a Home Assistant controller: thirteen keys with their own screens, a wide window and three knobs. A Raspberry Pi runs it, so no computer has to stay on.</p>
+      <section class="hero wrap" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="hero-kicker"><span class="status-led" aria-hidden="true"></span> Independent bridge <span class="hero-separator">/</span> Alpha {release}</p>
+          <h1 id="hero-title">Open-source control deck for <span>Home Assistant.</span></h1>
+          <p class="lead">A Raspberry Pi gives your Ulanzi D200X real buttons and knobs for the home. Local, tactile control without leaving a computer on.</p>
           <div class="mt-8 flex flex-wrap gap-3">
-            <a class="action action-main" href="#install">Install it</a>
+            <a class="action action-main" href="#install">Install {release}</a>
             <a class="action action-quiet" href={at("docs/")}>Read the docs</a>
           </div>
-          <p class="mt-5 text-sm text-dim">Free and open source (MIT). <a class="link" href="#early">Still in alpha</a>.</p>
+          <div class="hero-release">
+            <span class="release-chip"><span aria-hidden="true">●</span> Latest release {release}</span>
+            <a class="link" href={`${repository}/releases/tag/${release}`}>View release notes</a>
+          </div>
+          <p class="independent-note">DeckHA is independent software, not affiliated with or endorsed by Ulanzi or Home Assistant.</p>
+        </div>
+        <figure class="hero-product">
+          <span class="photo-index" aria-hidden="true">HARDWARE / 01</span>
+          <img
+            src="https://www.ulanzi.de/cdn/shop/files/1_bf2aaaae-d9fb-487b-8f65-4b1ee097e7ae.webp?v=1774322039&width=1946"
+            alt="Ulanzi D200X control deck in angled view, with LCD keys, a separate wide display, three knobs and two buttons"
+            width="1946"
+            height="1200"
+            fetchpriority="high"
+            decoding="async"
+          />
+          <span class="photo-stamp"><span class="stamp-led" aria-hidden="true"></span> D200X / USB CONTROL DECK</span>
+          <figcaption>Product photo: <a href={productPage}>Ulanzi D200X</a>. DeckHA is independent software.</figcaption>
+        </figure>
+      </section>
+
+      <section id="device" class="device-specs" aria-labelledby="device-title">
+        <div class="wrap device-specs-inner">
+          <div class="spec-heading">
+            <p class="section-code">01 / THE HARDWARE</p>
+            <h2 id="device-title">Built around the D200X.</h2>
+            <a class="link" href={productPage}>Ulanzi product details and specifications ↗</a>
+          </div>
+          <dl class="spec-list">
+            <div><dt>LCD keys · Ulanzi spec</dt><dd>14 customizable</dd></div>
+            <div><dt>LCD screen · Ulanzi spec</dt><dd>5.5 in</dd></div>
+            <div><dt>Rotary encoders</dt><dd>3</dd></div>
+            <div><dt>Buttons</dt><dd>2</dd></div>
+          </dl>
+          <p class="support-note"><span class="support-led" aria-hidden="true"></span><span><strong>DeckHA {release} handles all 14 controls:</strong> 13 square LCD keys plus the wide pressable key/display, three knobs and two buttons.</span></p>
+          <p class="photo-credit">The product image above is from Ulanzi’s official product page. Interface examples below are DeckHA drawings using invented data.</p>
+        </div>
+      </section>
+
+      <section class="wrap demo-section" aria-labelledby="demo-title">
+        <div class="demo-heading">
+          <p class="section-code">02 / SOFTWARE PREVIEW</p>
+          <div>
+            <h2 id="demo-title" class="title">A control surface for the whole home.</h2>
+            <p class="lead">This interactive illustration shows how DeckHA presents Home Assistant states. It is a software preview, not a photograph of the D200X.</p>
+          </div>
         </div>
         <Deck />
       </section>
 
-      <section class="bg-on text-ink" aria-labelledby="truth">
+      <section class="state-section" aria-labelledby="truth">
         <div class="wrap py-16 sm:py-24">
-          <h2 id="truth" class="title">Each key shows the real state.</h2>
-          <p class="mt-5 max-w-[38rem] text-lg font-medium">What you see comes from Home Assistant. Press a key and it waits for the answer; if the command fails, or the connection is gone, the key tells you.</p>
+          <div class="state-heading">
+            <p class="section-code">03 / FEEDBACK</p>
+            <div>
+              <h2 id="truth" class="title">Each key shows the real state.</h2>
+              <p class="lead">What you see comes from Home Assistant. A key waits for confirmation and shows failure or loss of connection.</p>
+            </div>
+          </div>
           <ul class="mt-12 grid grid-cols-2 gap-x-6 gap-y-10 sm:grid-cols-3 lg:grid-cols-6">
             {keys.map((key) => (
               <li>
@@ -90,6 +151,7 @@ const order = `actions:
 
       <section class="wrap grid gap-12 py-16 sm:py-24 lg:grid-cols-2" aria-labelledby="knobs">
         <div>
+          <p class="section-code">04 / ROTARY CONTROL</p>
           <h2 id="knobs" class="title">Turn a knob, watch the value.</h2>
           <p class="lead">Dim a lamp, raise the volume, set the temperature or move a blind. The wide window follows your hand, then goes back to the clock, the music that is playing or the readings you picked.</p>
           <p class="mt-6"><a class="link" href={at("docs/knobs/")}>Knobs</a> and <a class="link" href={at("docs/wide-window/")}>the wide window</a></p>
@@ -104,6 +166,7 @@ const order = `actions:
       <section class="border-y border-line bg-panel" aria-labelledby="orders">
         <div class="wrap grid items-start gap-12 py-16 sm:py-24 lg:grid-cols-2">
           <div>
+            <p class="section-code">05 / AUTOMATIONS</p>
             <h2 id="orders" class="title">Your automations can <span class="text-mark">speak up</span>.</h2>
             <p class="lead">Show a notice when the washer is done, bring up a page, mark a key, wake the screen or let it rest. Press the notice and your automation knows. These orders only change the deck, never the house.</p>
             <div class="mt-8 flex items-center gap-4">
@@ -119,6 +182,7 @@ const order = `actions:
       </section>
 
       <section class="wrap py-16 sm:py-24" aria-labelledby="editor">
+        <p class="section-code">06 / CONFIGURATION</p>
         <h2 id="editor" class="title">Set it up in your browser.</h2>
         <p class="lead">Type the code shown on the deck, pick a key and see how it will look before you save. Prefer files? <code>keys.yaml</code> is still yours to edit, and saving keeps your comments.</p>
         <div class="mt-10 grid items-start gap-6 md:grid-cols-[1fr_15rem]">
@@ -131,21 +195,23 @@ const order = `actions:
       <section id="install" class="border-t border-line" aria-labelledby="install-title">
         <div class="wrap grid gap-12 py-16 sm:py-24 lg:grid-cols-2">
           <div>
+            <p class="section-code">07 / GET STARTED</p>
             <h2 id="install-title" class="title">Three things you need.</h2>
             <ul class="mt-8 divide-y divide-line border-y border-line">
-              <li class="py-4"><strong>Ulanzi D200X</strong><br /><span class="text-dim">13 keys, a wide window, 2 buttons, 3 knobs. USB.</span></li>
+              <li class="py-4"><strong>Ulanzi D200X</strong><br /><span class="text-dim">DeckHA {release} handles all 14 controls: 13 square keys and the wide pressable key/display, plus 3 knobs and 2 buttons.</span></li>
               <li class="py-4"><strong>Raspberry Pi 3</strong>, 64-bit Raspberry Pi OS<br /><span class="text-dim">with a good power supply (5.1 V, 2.5 A).</span></li>
               <li class="py-4"><strong>Home Assistant</strong> on your network<br /><span class="text-dim">and a long-lived access token.</span></li>
             </ul>
           </div>
           <div class="min-w-0">
-            <h3 class="text-2xl font-extrabold">Install it on the Pi</h3>
+            <h3 class="text-2xl font-extrabold">Install {release} on the Pi</h3>
             <pre class="code mt-5" tabindex="0" aria-label="Installation commands"><code id="commands">{install}</code></pre>
             <div class="mt-4 flex flex-wrap items-center gap-4">
               <button type="button" class="action action-main cursor-pointer" id="copy">Copy commands</button>
               <span role="status" id="copied" class="text-dim"></span>
             </div>
             <p class="mt-6 text-dim">The first time, the deck then shows an address. Open it, sign in, paste your token and choose your keys. <a class="link text-text" href={at("docs/getting-started/")}>Getting started</a></p>
+            <p class="token-note"><strong>Network note:</strong> If Home Assistant’s URL starts with <code>http://</code>, the token travels unencrypted. Keep DeckHA and Home Assistant on your trusted local network; do not expose the editor to the internet.</p>
             <p class="mt-4 text-dim">Unlocking, alarm panels, opening valves and opening garage, gate or door covers are refused unless the key asks you to hold it. Scenes and scripts are not inspected: <a class="link text-text" href={at("docs/safety/")}>read about safety</a>.</p>
           </div>
         </div>
@@ -153,8 +219,9 @@ const order = `actions:
 
       <section id="early" class="border-t border-line bg-panel" aria-labelledby="early-title">
         <div class="wrap py-16 sm:py-20">
-          <h2 id="early-title" class="title">Early days.</h2>
-          <p class="lead">DeckHA is alpha software. It works with a real D200X, a Raspberry Pi 3 and Home Assistant, but it has not yet run for several days in a row or been installed on a freshly written SD card, other Pi models are untried, and some features, such as moving a blind from a knob, have only been checked in simulation.</p>
+          <p class="section-code">08 / RELEASE STATUS</p>
+          <h2 id="early-title" class="title">{release} is Alpha.</h2>
+          <p class="lead">Used with a real D200X and Raspberry Pi 3. Still to verify: installation on a freshly written SD card, a longer continuous run, and Raspberry Pi models beyond the Pi 3.</p>
           <p class="mt-8"><a class="action action-quiet" href={at("docs/status/")}>See what has been tested</a></p>
         </div>
       </section>
@@ -163,7 +230,7 @@ const order = `actions:
     <footer class="border-t border-line">
       <div class="wrap py-10 text-sm text-dim">
         <Author />
-        <p class="mt-6">DeckHA is open source under the <a class="link" href={`${repository}/blob/main/LICENSE`}>MIT licence</a>. It is not affiliated with or endorsed by Ulanzi or Home Assistant; the deck's protocol is reverse engineered. The pictures on this site are drawn by DeckHA itself from invented data.</p>
+        <p class="mt-6">DeckHA is open source under the <a class="link" href={`${repository}/blob/v0.1.0/LICENSE`}>MIT licence</a>. It is not affiliated with or endorsed by Ulanzi or Home Assistant; the deck’s protocol is reverse engineered. Interface illustrations on this site use invented data. The D200X product photo is from <a class="link" href={productPage}>Ulanzi’s official product page</a>.</p>
       </div>
     </footer>
 

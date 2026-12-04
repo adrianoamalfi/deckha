@@ -2,7 +2,7 @@
 :root {
   --sl-font: "Inter Variable", system-ui, sans-serif;
   --sl-color-accent-low: #3a2a06;
-  --sl-color-accent: #b87d00;
+  --sl-color-accent: #ffba34;
   --sl-color-accent-high: #ffd98a;
   --sl-color-bg: #0e1013;
   --sl-color-bg-nav: #121519;
@@ -10,12 +10,14 @@
 }
 :root[data-theme="light"] {
   --sl-color-accent-low: #ffe7b3;
-  --sl-color-accent: #8a5800;
+  --sl-color-accent: #835400;
   --sl-color-accent-high: #4d3100;
   --sl-color-bg: #ffffff;
   --sl-color-bg-nav: #ffffff;
   --sl-color-bg-sidebar: #ffffff;
 }
+
+.site-title img { width: auto; height: 2rem; }
 
 /* Pictures drawn by DeckHA: dark screens, framed so that they stand out on both themes. */
 .sl-markdown-content img.screen,
@@ -47,3 +49,32 @@
   border-radius: 0.5rem;
 }
 .sl-markdown-content table:has(img.screen) td { vertical-align: middle; }
+
+.sl-markdown-content h2 {
+  padding-bottom: .45rem;
+  border-bottom: 1px solid var(--sl-color-gray-5);
+}
+.sl-markdown-content blockquote {
+  border-inline-start-color: #ffba34;
+}
+.sl-markdown-content table th {
+  border-bottom-color: #ffba34;
+}
+.sl-markdown-content figure.product-reference {
+  overflow: hidden;
+  border: 1px solid var(--sl-color-gray-5);
+  border-top: 2px solid #ffba34;
+  border-radius: .55rem;
+  background: #121519;
+}
+.sl-markdown-content figure.product-reference img {
+  width: 100%;
+  height: auto;
+  max-height: 34rem;
+  object-fit: contain;
+  background: #0e1013;
+}
+.sl-markdown-content figure.product-reference figcaption {
+  padding: .65rem .85rem;
+  border-top: 1px solid var(--sl-color-gray-5);
+}

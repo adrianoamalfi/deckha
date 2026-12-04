@@ -2,19 +2,29 @@
 title: DeckHA documentation
 sidebar:
   label: Overview
-description: Turn an Ulanzi D200X into a Home Assistant controller with a Raspberry Pi.
+description: Open-source control deck for Home Assistant, built around the Ulanzi D200X.
 ---
 
-DeckHA turns an Ulanzi D200X into a Home Assistant controller: thirteen keys with their own
-screens, a wide window, two buttons and three knobs. A Raspberry Pi runs it, so no computer has to
-stay on, and each key shows the state Home Assistant reports.
+**DeckHA — Open-source control deck for Home Assistant.**
 
-<figure class="wide"><img class="screen" src="/deckha/deck/board-home.png" alt="The deck's first page: lamps, coffee and fan on, heating and speaker with level bars, and the wide window with temperature, humidity and weather" width="1100" height="672" loading="lazy" /><figcaption>A first page as DeckHA draws it. All pictures in these pages are made by the software itself from invented data.</figcaption></figure>
+DeckHA is independent open-source software that connects the Ulanzi D200X to Home Assistant. A
+Raspberry Pi runs it, so no desktop computer has to stay on.
+
+<figure class="wide product-reference"><a href="https://www.ulanzi.de/it/products/d200x-creative-deck?variant=42163985940535"><img src="https://www.ulanzi.de/cdn/shop/files/1_bf2aaaae-d9fb-487b-8f65-4b1ee097e7ae.webp?v=1774322039&amp;width=1946" alt="Ulanzi D200X control deck, viewed at an angle with its LCD keys, separate wide display, three rotary knobs and two buttons" width="1946" height="1200" loading="eager" referrerpolicy="no-referrer" /></a><figcaption>Product photo from Ulanzi’s official product page. DeckHA is independent software, not affiliated with or endorsed by Ulanzi or Home Assistant.</figcaption></figure>
+
+Ulanzi describes the D200X as having **14 customizable LCD keys** and a **5.5-inch screen**, along
+with three knobs and two buttons. Its visible control layout has 13 square LCD keys and one wide,
+pressable key/display: 14 controls total. DeckHA **v0.1.0 handles all 14 controls**, all three knobs
+and both buttons. See
+[getting started](./getting-started/) for the supported setup and
+[Ulanzi’s product details](https://www.ulanzi.de/it/products/d200x-creative-deck?variant=42163985940535).
+
+<figure class="wide"><img class="screen" src="/deckha/deck/board-home.png" alt="DeckHA's illustrated first page: lamps, coffee and fan on, heating and speaker with level bars, and the wide display with temperature, humidity and weather" width="1100" height="672" loading="lazy" /><figcaption>Interface illustration drawn by DeckHA with invented data; it is not a photograph of the D200X.</figcaption></figure>
 
 :::caution[Alpha]
-DeckHA works with a real D200X, a Raspberry Pi 3 and Home Assistant. It has not yet run for
-several days in a row or been installed on a freshly written SD card. See
-[what has been tested](./status/).
+The latest release is **v0.1.0 Alpha**. It has been used with a real D200X, Raspberry Pi 3 and Home
+Assistant. Remaining release checks: a fresh SD-card installation, a longer continuous run and
+Raspberry Pi models beyond the Pi 3. See [release status](./status/).
 :::
 
 ## Start here

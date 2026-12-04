@@ -1,19 +1,26 @@
 # DeckHA
 
-**Real keys and knobs for Home Assistant.**
+**Open-source control deck for Home Assistant.**
 
-DeckHA turns an Ulanzi D200X into a controller for your home: thirteen keys with their own screens,
-a wide window, two buttons and three knobs. A Raspberry Pi runs it, so no computer has to stay on.
+DeckHA is independent software that connects the Ulanzi D200X to Home Assistant. Ulanzi lists 14
+customizable LCD keys and a 5.5-inch screen. Its visible control layout has 13 square LCD keys plus
+one wide, pressable key/display: 14 controls total. DeckHA **v0.1.0 handles all 14**, three knobs
+and two buttons. A Raspberry Pi runs it, so no computer has to stay on.
+
+**Latest release: [v0.1.0 Alpha](https://github.com/adrianoamalfi/deckha/releases/tag/v0.1.0).**
+DeckHA is not affiliated with or endorsed by Ulanzi or Home Assistant.
+
+Ulanzi's [D200X product page](https://www.ulanzi.de/it/products/d200x-creative-deck?variant=42163985940535)
+lists the hardware specifications and product photos.
 
 [Website](https://adrianoamalfi.github.io/deckha/) · [Documentation](https://adrianoamalfi.github.io/deckha/docs/) ·
 [Changelog](CHANGELOG.md)
 
 ![The first page of the deck as DeckHA draws it: lamps and fan on, heating and speaker with level bars, readings in the wide window](site/public/deck/board-home.png)
 
-> **Alpha.** DeckHA works with a real D200X, a Raspberry Pi 3 and Home Assistant. It has not yet run
-> for several days in a row or been installed on a freshly written SD card, and some features, such as
-> moving a blind from a knob, have only been checked in simulation: see
-> [what has been tested](https://adrianoamalfi.github.io/deckha/docs/status/).
+> **Alpha.** v0.1.0 has been used with a real D200X, a Raspberry Pi 3 and Home Assistant. The remaining
+> release checks are a fresh SD-card installation, a longer continuous run, and Raspberry Pi models
+> beyond the Pi 3: see [release status](https://adrianoamalfi.github.io/deckha/docs/status/).
 
 ## What you can do with it
 
@@ -34,8 +41,7 @@ The pictures are drawn by DeckHA itself from invented data.
 ## What you need
 
 - Ulanzi D200X (tested with firmware 5.3.6)
-- Raspberry Pi 3 with a current 64-bit Raspberry Pi OS (tested: Pi 3 Model B, Debian 13 based);
-  other models are untried
+- Raspberry Pi 3 with a current 64-bit Raspberry Pi OS (tested: Pi 3 Model B, Debian 13 based)
 - A good power supply for the Pi (official Pi 3 supply: 5.1 V, 2.5 A)
 - Home Assistant reachable over the network
 
@@ -51,14 +57,15 @@ sudo apt update && sudo apt install -y git
 ```
 
 ```bash
-git clone https://github.com/adrianoamalfi/deckha.git
+git clone --branch v0.1.0 --depth 1 https://github.com/adrianoamalfi/deckha.git
 cd deckha
 sudo ./install.sh
 ```
 
 The first time, the deck then shows the address of the web editor. Open it, sign in, paste a Home
-Assistant access token and choose your keys. The token travels unencrypted if the Home Assistant URL
-starts with `http://`.
+Assistant access token and choose your keys. If the Home Assistant URL starts with `http://`, the
+token travels unencrypted. Keep DeckHA and Home Assistant on your trusted local network; do not
+expose the editor to the internet.
 
 ## Documentation
 

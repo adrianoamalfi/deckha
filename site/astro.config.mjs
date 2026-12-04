@@ -13,7 +13,19 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "DeckHA",
-      favicon: "/favicon.svg",
+      logo: {
+        dark: "./src/assets/brand/deckha-lockup-dark.png",
+        light: "./src/assets/brand/deckha-lockup-light.png",
+        alt: "DeckHA",
+        replacesTitle: true,
+      },
+      favicon: "/brand/deckha-favicon.svg",
+      head: [
+        { tag: "link", attrs: { rel: "icon", href: "/deckha/favicon.ico", type: "image/x-icon" } },
+        { tag: "link", attrs: { rel: "icon", href: "/deckha/brand/deckha-icon-32.png", type: "image/png", sizes: "32x32" } },
+        { tag: "link", attrs: { rel: "apple-touch-icon", href: "/deckha/brand/deckha-app-icon-180.png", sizes: "180x180" } },
+        { tag: "link", attrs: { rel: "manifest", href: "/deckha/site.webmanifest" } },
+      ],
       description: "Turn an Ulanzi D200X into a Home Assistant controller with a Raspberry Pi.",
       social: [{ icon: "github", label: "GitHub", href: REPOSITORY }],
       components: { Footer: "./src/components/Footer.astro" },

@@ -14,6 +14,8 @@ still open things, so protect them yourself.
 <figure><img class="screen" src="/deckha/deck/state-hold.png" alt="The garage key while held" width="140" height="140" loading="lazy" /><figcaption>Held, not yet run.</figcaption></figure>
 </div>
 
-The token travels unencrypted if the URL starts with `http://`. If Home Assistant rejects it,
-DeckHA does not retry: it waits for a new one from the web editor or, with the editor off, exits
-with status 3.
+If the Home Assistant URL starts with http://, the token travels unencrypted. Keep DeckHA and Home
+Assistant on your trusted local network, and do not expose the web editor to the internet.
+
+If Home Assistant rejects the token, DeckHA does not retry: it waits for a new one from the web
+editor or, with the editor off, exits with status 3.

@@ -4,10 +4,16 @@ description: What you need and how to install DeckHA on a Raspberry Pi.
 ---
 
 
+**Current release: v0.1.0 Alpha**, published 3 December 2026. These instructions install the
+published release tag, not the development branch.
+
 ## What you need
 
-- Ulanzi D200X: 13 square LCD keys, a wide window, 2 buttons, 3 pressable knobs
-  (tested with firmware 5.3.6)
+- Ulanzi describes the D200X as having 14 customizable LCD keys and a 5.5-inch screen, along with
+  2 buttons and 3 rotary encoders. [See the official product specifications](https://www.ulanzi.de/it/products/d200x-creative-deck?variant=42163985940535).
+- The visible control layout has 13 square LCD keys and one wide, pressable key/display: 14 controls
+  total. DeckHA v0.1.0 handles all 14, along with 2 buttons and 3 rotary encoders.
+- The tested deck firmware is 5.3.6.
 - Raspberry Pi 3 with a current 64-bit Raspberry Pi OS (tested: Pi 3 Model B, Debian 13 based);
   other models are untried
 - A good power supply for the Pi (official Pi 3 supply: 5.1 V, 2.5 A). With a weak one the Pi
@@ -15,19 +21,18 @@ description: What you need and how to install DeckHA on a Raspberry Pi.
 - Home Assistant reachable over the network
 
 DeckHA's images are not stored on the deck: after unplugging it, the deck shows its own profile
-again. Close Ulanzi Studio while DeckHA is running. The protocol is reverse engineered and not
-endorsed by Ulanzi.
+again. DeckHA is independent software, not affiliated with or endorsed by Ulanzi or Home Assistant.
+Its D200X protocol is reverse engineered. Close Ulanzi Studio while DeckHA is running; it is not
+required by DeckHA.
 
 ## Install
-
-These steps have not yet been tried on a freshly written SD card.
 
 ```bash
 sudo apt update && sudo apt install -y git
 ```
 
 ```bash
-git clone https://github.com/adrianoamalfi/deckha.git
+git clone --branch v0.1.0 --depth 1 https://github.com/adrianoamalfi/deckha.git
 cd deckha
 sudo ./install.sh
 ```
@@ -35,6 +40,11 @@ sudo ./install.sh
 The installer sets up the package, the udev rule and the service, and starts it. On a first
 installation the deck shows the address of the web editor: open it, sign in, paste a Home Assistant
 access token and set up the keys. No file needs to be edited.
+
+:::caution[Protect your token]
+If the Home Assistant URL starts with `http://`, the token travels unencrypted. Keep DeckHA and Home
+Assistant on your trusted local network; do not expose the editor to the internet.
+:::
 
 <figure class="wide"><a href="/deckha/editor/sign-in.webp" title="Open the full picture"><img class="shot" src="/deckha/editor/sign-in.webp" alt="The sign-in page of the web editor, asking for the six-digit code shown on the deck" width="2560" height="1720" loading="lazy" /></a><figcaption>The editor asks for a code that only appears on the deck.</figcaption></figure>
 
