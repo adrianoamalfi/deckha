@@ -55,7 +55,8 @@ Hiding the state removes `ON`, `OFF` and percentages. Warnings such as `OFFLINE`
 
 A key with `style: gauge` shows the level of its entity (brightness, volume, target temperature,
 cover position) with a bar, follows the knob bound to the same entity and runs the default action
-when pressed:
+when pressed. From the next release also fan speed, numbers (always drawn this way) and, with
+`adjust: color_temp`, the colour temperature of a lamp:
 
 ```yaml
 keys:

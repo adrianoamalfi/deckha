@@ -17,7 +17,7 @@ NIGHT = {
     "entity": "binary_sensor.night",
     "state": "off",
 }
-NOTHING = {"standby": None, "homeAfter": None, "rules": []}
+NOTHING = {"standby": None, "homeAfter": None, "rules": [], "knobSeconds": 10}
 
 
 @pytest.fixture
@@ -55,7 +55,12 @@ async def test_everything_is_saved_read_back_and_used(site, fake_ha):
         rules = [{"entity": "media_player.room", "state": "playing", "page": page}]
         status, body = await save(s, standby=NIGHT, homeAfter=10, rules=rules)
         assert status == 200, body
-        assert (await view(s))["behaviour"] == {"standby": NIGHT, "homeAfter": 10, "rules": rules}
+        assert (await view(s))["behaviour"] == {
+            "standby": NIGHT,
+            "homeAfter": 10,
+            "rules": rules,
+            "knobSeconds": 10,
+        }
         written = BridgeConfig.load(s.path)
         assert written.standby == RestSettings(
             300, 10, 900, (23 * 60, 7 * 60), "binary_sensor.night", "off"

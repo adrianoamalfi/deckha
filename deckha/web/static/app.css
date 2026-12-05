@@ -29,7 +29,7 @@ button:disabled { opacity: .55; cursor: default; }
 
 select, input:not([type]), input[list], input[type=number], input[type=url], input[type=password], input[type=time] { width: 100%; background: var(--bg); border: 1px solid var(--edge); border-radius: 8px; color: var(--text); font: 16px Inter, system-ui, sans-serif; padding: 10px 12px; min-height: 44px; }
 input::placeholder { color: var(--dim); }
-form > label, form > div > label, [id$="service-part"] > label, details > label, .value label, legend { display: block; font-weight: 600; font-size: 13px; margin: 16px 0 6px; }
+form > label, form > div > label, [id$="service-part"] > label, #adjust-part > label, #activate-part > label, details > label, .value label, legend { display: block; font-weight: 600; font-size: 13px; margin: 16px 0 6px; }
 fieldset { border: 0; margin-top: 16px; }
 legend { float: left; width: 100%; margin-top: 0 !important; }
 legend + * { clear: both; }
@@ -72,6 +72,7 @@ form .part label.switch { flex: 1; min-height: 44px; margin: 0; }
 .toast { display: flex; justify-content: center; align-items: center; gap: 12px; min-height: 44px; font-size: 13px; position: sticky; bottom: 8px; z-index: 1; }
 .toast.shown { background: var(--raise); border-radius: 10px; padding: 4px 8px 4px 14px; justify-content: space-between; }
 .told.bad { color: var(--error); }
+#label-hint.bad { color: var(--error); }
 .source { outline: 3px dashed var(--focus); outline-offset: 3px; }
 .target { outline: 3px solid var(--focus); outline-offset: 3px; }
 .destination:not(.source) { outline: 2px dashed var(--focus); outline-offset: 1px; }
@@ -161,6 +162,7 @@ form label.switch { display: flex; justify-content: space-between; align-items: 
 input[type=range] { width: 100%; min-height: 44px; accent-color: var(--on); cursor: pointer; }
 output { float: right; color: var(--dim); }
 .intro { color: var(--dim); margin-top: 10px; }
+#dot-entities input { margin-top: 8px; }
 #connection-form .save { margin-top: 4px; }
 #settings-view .message + .save { margin-top: 16px; }
 #behaviour-form > .switch { margin-top: 14px; }
@@ -170,6 +172,12 @@ output { float: right; color: var(--dim); }
 #orders p { margin: 12px 0 6px; font-size: 14px; }
 #orders p.bad { color: var(--error); }
 #orders small { display: block; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-top: 12px; }
+#restore-ask { background: var(--raise); border-radius: 10px; padding: 14px; margin-top: 12px; }
+#restore-ask strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
+#diagnostics button { margin-top: 12px; }
+#about small { display: block; }
+#about a { display: flex; align-items: center; min-height: 44px; color: inherit; font-weight: 600; text-underline-offset: 4px; }
 .rule { border: 1px solid var(--line); border-radius: 10px; padding: 0 12px 12px; margin-bottom: 12px; }
 .rule .rule-remove { margin-top: 10px; }
 [inert] { opacity: .65; }

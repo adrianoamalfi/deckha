@@ -1,0 +1,33 @@
+name: Something is not working
+description: The deck, the editor or Home Assistant do not behave as you expect.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Thank you for reporting it. **Never paste your Home Assistant token**, and remove it from
+        any file or log you attach.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead. A photo of the deck helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: DeckHA version
+      placeholder: "0.2.0"
+  - type: input
+    id: hardware
+    attributes:
+      label: Raspberry Pi model, operating system and deck firmware
+      placeholder: "Pi 3 Model B, Raspberry Pi OS 64-bit, D200X 5.3.6"
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics file or log
+      description: >
+        In the web editor: Settings, Download diagnostics. Read the file before you attach it.
+        Without the editor, paste the lines around the problem from `journalctl -u deckha`.

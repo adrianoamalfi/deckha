@@ -16,15 +16,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
-from deckha.bridge import actions, commands, knobs, window
+from deckha.bridge import actions, activity, commands, knobs, params, window
 from deckha.bridge.config import HOME, MOVES, BridgeConfig, KeyBinding, WindowValue
 from deckha.bridge.rest import QUIET_GRACE, PageFollower, Rest, in_hours
-from deckha.ha.client import HAAuthError, HAClient, HAError
+from deckha.ha.client import HAAuthError, HAClient, HAError, HARefusedError
 from deckha.hid.device import DeckDevice
-from deckha.hid.layout import LCD_KEYS, WIDE_KEY
+from deckha.hid.layout import DIALS, LCD_KEYS, WIDE_KEY
 from deckha.hid.transport import DeckTransport
 from deckha.renderer import icons, tokens
-from deckha.renderer.render import KeyRenderer, load_cover
+from deckha.renderer.render import KeyRenderer, label_is_cut, load_cover
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,8 @@ class Look(NamedTuple):
     order: tuple[str, ...] = ()
     guarded: bool = False  # acts only when held down
     marked: bool = False  # Home Assistant calls attention to it
+    dot: bool = False  # something is on behind a key that opens a page
+    selected: bool = False  # it has the knobs
 
 
 class Panel(NamedTuple):
@@ -86,6 +88,58 @@ class _Posted:
     timer: asyncio.TimerHandle | None = None
 
 
+class KnobColumn(NamedTuple):
+    """What one knob does while a key has the knobs."""
+
+    name: str
+    value: str = ""
+    fraction: float | None = None
+    hue: float | None = None  # a colour is shown, not written
+    turning: bool = False
+    status: str = ""  # "", "pending", "error" or "unavailable"
+    mine: bool = True  # False: the key leaves this knob to the page
+    ask: str = ""  # PRESS or HOLD: what is shown waits for that on its knob
+
+
+class KnobsPanel(NamedTuple):
+    """The wide window while a key has the knobs: one column for each."""
+
+    title: str
+    domain: str
+    columns: tuple[KnobColumn, ...]
+    icon: str | None = None
+    status: str = ""  # why nothing can be shown: "offline", "missing", ...
+    active: bool = False
+    note: str = ""  # said after the title, and never shortened: how warm it is
+
+
+@dataclass
+class _Selected:
+    """The key that has the knobs."""
+
+    page: str
+    key: int
+    binding: KeyBinding
+    turning: int | None = None  # the knob last turned
+
+
+class _Asked(NamedTuple):
+    """A mode that would switch a thermostat on: nothing is sent until its knob confirms."""
+
+    index: int
+    entity_id: str
+    name: str
+
+
+@dataclass(eq=False)
+class _Skip:
+    """One turn of a track knob: it skips once, then waits for the knob to rest."""
+
+    service: str
+    sending: bool = True
+    timer: asyncio.TimerHandle | None = None
+
+
 class _Visit(NamedTuple):
     """A page Home Assistant shows for a while, and where the deck then goes back."""
 
@@ -98,7 +152,7 @@ class _Visit(NamedTuple):
 # Everything the wide window can show; None is the deck's own clock.
 Shown = (
     Panel | CodePanel | Notice | HANotice | window.NowPlaying | window.Readings
-    | window.PageName | None
+    | window.PageName | KnobsPanel | None
 )  # fmt: skip
 
 
@@ -107,8 +161,12 @@ class _Knob:
     target: float | None = None  # the level asked for and not yet confirmed
     sending: bool = False
     fixed: bool = False  # turned, but the entity has nothing to adjust
+    due: float = 0.0  # when what a key's knob asked for may be sent
     held: float | None = None  # accepted by a slow-reporting entity, not reported back yet
     expiry: asyncio.TimerHandle | None = None
+    name: str | None = None  # of the entry of a list that is wanted, or held
+    sent: str | None = None  # the entry a key's knob has on its way now
+    confirmed: bool = False  # a mode the user pressed for: it may switch on
 
     def release(self) -> None:
         if self.expiry:
@@ -121,6 +179,8 @@ Control = tuple[str, int, str]  # kind, index and the page whose setting it foll
 _HOLD_FRAMES = 4
 _REDRAW_SECONDS = 1.0  # after a page that could not be drawn
 _STALLED_SECONDS = 20.0  # a deck thread silent this long is stuck, not busy
+_OFF_AT_ZERO = ("light", "cover", "fan")  # a level of nothing is off
+_SAME_AGAIN = 10.0  # seconds before the same ignored gesture is written again
 _PICTURES = 256  # key pictures kept, so that going back to a page is quick
 _NOTICES = 5  # kept from Home Assistant; the oldest goes first
 # What a key that moves between pages shows unless it has its own.
@@ -131,6 +191,38 @@ _MOVE_LOOKS = {
 }
 _SUB_ICON = "mdi:folder-outline"
 _PAGE_ICON = "mdi:view-dashboard-outline"
+
+
+_UNASSIGNED = "nothing assigned to it on this page"
+_NOTHING_ELSE = "it has nothing else to show"
+_UNREADABLE = "its value cannot be read now"
+_ONLY_SHOWS = "a number only shows its value"
+_COLOR_TEMP_ICON = "mdi:temperature-kelvin"
+# What a knob of the page turns, said under a key that leaves it to the page.
+_TURNED = {
+    "light": "Brightness",
+    "media_player": "Volume",
+    "climate": "Temperature",
+    "cover": "Position",
+    "fan": "Speed",
+}
+
+
+# the parameter of a knob that is the level an instrument key shows
+_GAUGED = {
+    "light": "brightness",
+    "fan": "speed",
+    "climate": "temperature",
+    "media_player": "volume",
+}
+
+
+def _gesture_name(data: dict) -> str:
+    if "key" in data:
+        return f"key {data['key']}"
+    if "button" in data:
+        return f"button {data['button']}"
+    return f"{'turn' if 'direction' in data else 'press'} of knob {data['dial']}"
 
 
 class DeckBridge:
@@ -155,6 +247,7 @@ class DeckBridge:
         wake_seconds: float = 0.5,
         hours_poll: float = 15.0,
         minute_of_day: Callable[[], int] | None = None,
+        choice_seconds: float = 1.0,
     ) -> None:
         self.config = config
         self.deck = deck if deck is not None else DeckDevice()
@@ -200,6 +293,14 @@ class DeckBridge:
         self._render_lock = threading.Lock()  # fonts are shared between threads
         self._knobs: dict[tuple[int, str], _Knob] = {}
         self._used_knob: int | None = None
+        self._selected: _Selected | None = None  # the key that has the knobs
+        self._selected_timer: asyncio.TimerHandle | None = None
+        self._tunings: dict[tuple[str, str], _Knob] = {}  # (entity, parameter)
+        self._knob_holds: dict[int, Control] = {}  # holds of a key started by pressing a knob
+        self._asked: _Asked | None = None  # a mode waiting for its knob
+        self._skips: dict[str, _Skip] = {}  # players just skipped by a knob
+        self._hues: dict[str, int] = {}  # the last colour each lamp was seen showing
+        self._choice_seconds = choice_seconds
         self._gesture: float | None = None  # when the last gesture arrived, until it is drawn
         self._panel_timer: asyncio.TimerHandle | None = None
         self._drawn: dict[int, Look] = {}
@@ -212,7 +313,13 @@ class DeckBridge:
         self._painter: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stopping = False
+        self._refusal: Notice | None = None  # why the last command could not be done
         self.ha_losses = 0  # times Home Assistant was lost since the start
+        self.started = time.monotonic()
+        self.deck_info: str | None = None  # what the deck says of itself when asked
+        self.inputs = 0  # gestures received from the deck
+        self.last_input: float | None = None  # when the last one arrived (time.monotonic)
+        self._ignored_at: dict[str, float] = {}  # what was last written about, and when
         self._rest_grace = rest_grace
         self._use_seconds = use_seconds  # without a touch this long, a rule may change page
         self._wake_seconds = wake_seconds
@@ -241,6 +348,7 @@ class DeckBridge:
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
+        self.deck.on("device_info", self._from_deck(self._deck_said))  # asked while opening
         info = self.deck.open()
         logger.info("D200X connected: %s", info)
         self._new_rest()
@@ -317,6 +425,7 @@ class DeckBridge:
 
     async def stop(self) -> None:
         self._stopping = True
+        self._deselect()  # the deck keeps its pictures: no key has the knobs
         if self._idle:
             self._idle.cancel()
         self._end_announce()
@@ -346,6 +455,7 @@ class DeckBridge:
             for knob in self._knobs.values():
                 knob.release()
             self._knobs.clear()
+            self._forget_tunings()
             self._used_knob = None
             await self._draw_changes()
         if self._panel_timer:
@@ -356,6 +466,8 @@ class DeckBridge:
 
     def apply_config(self, config: BridgeConfig) -> None:
         """Replace the configuration while running; the deck is redrawn to match."""
+        self._deselect()
+        self._forget_tunings()
         old, self.config = self.config, config
         stale: list[str] = ["key", "button"]
         if _dial_settings(config) != _dial_settings(old):
@@ -472,6 +584,8 @@ class DeckBridge:
         def gesture(data: dict) -> None:
             if self._stopping:
                 return
+            self.inputs += 1
+            self.last_input = time.monotonic()
             now = self._loop.time()
             self._used_at = now
             if self._rest or self._asked_level is not None:
@@ -479,6 +593,7 @@ class DeckBridge:
                     self._deaf_until = now + self._wake_seconds
                 self._wake_screen()
             if now < self._deaf_until:
+                self._ignored(_gesture_name(data), "the screen was waking up")
                 self._touch()
                 return
             handler(data)
@@ -521,7 +636,8 @@ class DeckBridge:
 
     def _in_hand(self) -> bool:
         """Whether something on the page is in the middle of being used."""
-        return bool(self._holds) or any(knob.sending for knob in self._knobs.values())
+        turning = (*self._knobs.values(), *self._tunings.values(), *self._skips.values())
+        return bool(self._holds or self._selected) or any(knob.sending for knob in turning)
 
     def _go_home(self) -> None:
         if self._code or self._in_hand():
@@ -711,6 +827,13 @@ class DeckBridge:
             look = Look("hold", look.label, look.domain, held=0.6)
         return self._render(look)
 
+    def name_cut(self, binding: KeyBinding, page: str = HOME) -> bool:
+        """Whether the key with this binding cannot show the whole of its name."""
+        look = self._look(-1, binding, page)
+        if "label" in binding.hide:
+            return False
+        return label_is_cut(look.label, gauge=look.gauge is not None)
+
     def level_support(self, binding: KeyBinding, page: str = HOME) -> str:
         """Whether a gauge on this key has a level "now", only "later", or "never"."""
         action = binding.tap
@@ -722,7 +845,7 @@ class DeckBridge:
         command = action.get("service") in actions.COMMANDS
         if command and not binding.show_state:
             return "never"
-        possible = knobs.may_have(domain, self.ha.get_state(action["entity"]))
+        possible = knobs.may_have(domain, self.ha.get_state(action["entity"]), binding.adjust)
         return "later" if possible else "never"
 
     def window_preview(
@@ -807,6 +930,7 @@ class DeckBridge:
             self._show(destination)
 
     def _show(self, page: str) -> None:
+        self._deselect()
         for control in list(self._holds):
             self._cancel_hold(control, "the page changed")
             self._override(control, None)
@@ -868,6 +992,13 @@ class DeckBridge:
         self._dirty.set()
 
     def _window_pressed(self) -> None:
+        if self._refusal and not (self._code or self._notice()):
+            self._unexplain(self._refusal)  # what it covers has not been seen yet
+            return
+        if self._selected and not (self._code or self._notice()):
+            self._used_knob = None
+            self._deselect()
+            return
         index = self._used_knob
         knob = index is not None and self.config.dials_on(self.page).get(index)
         if self.notices and not (knob or self._code or self._notice()):
@@ -875,6 +1006,7 @@ class DeckBridge:
             return
         settings = self.config.window_settings()
         if settings is None:
+            self._ignored("wide window", _NOTHING_ELSE)
             return
         if index is not None and self.config.dials_on(self.page).get(index):
             self._used_knob = None  # done with the knob: back to the view
@@ -973,6 +1105,9 @@ class DeckBridge:
 
     # --- deck events ---
 
+    def _deck_said(self, data: dict) -> None:
+        self.deck_info = data.get("info")
+
     def _from_deck(self, handler: Callable[[dict], None]) -> Callable[[dict], None]:
         def hand_over(data: dict) -> None:
             if not self._loop.is_closed():
@@ -990,6 +1125,8 @@ class DeckBridge:
                 self._window_pressed()
             return
         binding = self.config.keys_on(self.page).get(data["key"])
+        if binding is None:
+            self._ignored(f"key {data['key']}", _UNASSIGNED)
         if binding is None or self._stopping:
             return
         if not self.ready:
@@ -999,12 +1136,16 @@ class DeckBridge:
         self._unmark((self.page, data["key"]))  # seen
         if binding.page:
             self._move(binding.page)
+        elif binding.knobs:
+            self._touch_tuned(data["key"], binding)
         elif binding.tap:
             self._down(self._control("key", data["key"]), binding, binding.tap)
 
     def _button_pressed(self, data: dict) -> None:
         self._touch()
         binding = self.config.buttons_on(self.page).get(data["button"])
+        if binding is None:
+            self._ignored(f"button {data['button']}", _UNASSIGNED)
         if binding is None or self._stopping:
             return
         if binding.page:
@@ -1015,7 +1156,12 @@ class DeckBridge:
     def _dial_pressed(self, data: dict) -> None:
         self._touch()
         index = data["dial"]
+        if selected := self._owner(index):
+            self._press_tuned(index, selected)
+            return
         binding = self.config.dials_on(self.page).get(index)
+        if not (binding and binding.press):
+            self._ignored(f"press of knob {index}", _UNASSIGNED)
         if binding and binding.press and not self._stopping:
             self._gesture = time.monotonic()
             self._knob(index).fixed = False
@@ -1025,7 +1171,12 @@ class DeckBridge:
     def _dial_rotated(self, data: dict) -> None:
         self._touch()
         index = data["dial"]
+        if selected := self._owner(index):
+            self._tune(index, selected, data["direction"])
+            return
         binding = self.config.dials_on(self.page).get(index)
+        if not (binding and binding.rotate):
+            self._ignored(f"turn of knob {index}", _UNASSIGNED)
         if binding and binding.rotate and not self._stopping:
             self._gesture = time.monotonic()
             control = self._control("dial", index)
@@ -1034,18 +1185,43 @@ class DeckBridge:
             self._show_panel(index)
             self._turn(index, binding.rotate, data["direction"])
 
+    def _ignored(self, what: str, why: str) -> None:
+        """Say that a gesture arrived and did nothing; a repeated one is not written each time."""
+        line = f"Ignored {what}: {why}"
+        now = time.monotonic()
+        if now - self._ignored_at.get(line, float("-inf")) >= _SAME_AGAIN:
+            self._ignored_at[line] = now
+            logger.info(line)
+
     # --- actions ---
 
-    def _down(self, control: Control, binding: KeyBinding, action: dict[str, Any]) -> None:
+    def _down(
+        self,
+        control: Control,
+        binding: KeyBinding,
+        action: dict[str, Any],
+        then: Callable[[], None] | None = None,
+    ) -> None:
+        if actions.only_shows(actions.domain_of(action["entity"]), action):
+            kind, index, _ = control
+            what = f"press of knob {index}" if kind == "dial" else f"{kind} {index}"
+            self._ignored(what, _ONLY_SHOWS)
+            return
         if not binding.hold:
             self._press(control, action)
         elif control not in self._holds and (name := self._runnable(control, action, held=True)):
             self._progress[control] = 0.0
             self._override(control, "hold")
-            task = self._spawn(self._await_hold(control, action, name))
+            task = self._spawn(self._await_hold(control, action, name, then))
             self._holds[control] = (task, time.monotonic(), name)
 
-    async def _await_hold(self, control: Control, action: dict[str, Any], name: str) -> None:
+    async def _await_hold(
+        self,
+        control: Control,
+        action: dict[str, Any],
+        name: str,
+        then: Callable[[], None] | None,
+    ) -> None:
         for frame in range(1, _HOLD_FRAMES + 1):
             await asyncio.sleep(self._hold_seconds / _HOLD_FRAMES)
             if frame < _HOLD_FRAMES:
@@ -1057,12 +1233,18 @@ class DeckBridge:
         self._gesture = time.monotonic()
         if control[0] == "dial":
             self._show_panel(control[1])
-        self._press(control, action, held=True)
+        if then:
+            then()
+        else:
+            self._press(control, action, held=True)
 
     def _releaser(self, kind: str, field: str) -> Callable[[dict], None]:
         def released(data: dict) -> None:
             self._touch()
-            if control := next((c for c in self._holds if c[:2] == (kind, data[field])), None):
+            control = next((c for c in self._holds if c[:2] == (kind, data[field])), None)
+            if kind == "dial" and control is None:
+                control = self._knob_holds.pop(data[field], None)
+            if control:
                 self._released(control)
 
         return released
@@ -1165,10 +1347,462 @@ class DeckBridge:
             logger.error("Failed %s: %s", name, str(error) or type(error).__name__)
             self._busy.discard(control)
             self._show_error(control)
+            if isinstance(error, HARefusedError) and error.status == 400:
+                self._explain(control, entity_id, service)
         else:
             logger.info("Confirmed %s in %.0f ms", name, _since(pressed))
             self._busy.discard(control)
             self._override(control, None)
+
+    # --- a key that has the knobs ---
+
+    def _owner(self, index: int) -> _Selected | None:
+        """The key that has this knob now, if any."""
+        selected = self._selected
+        return selected if selected and index in selected.binding.knobs else None
+
+    def _touch_tuned(self, key: int, binding: KeyBinding) -> None:
+        """A touch of a key with knobs: act, take them, or both, as the key says."""
+        control = self._control("key", key)
+        self._asked = None
+        selected = self._selected
+        taken = bool(selected) and (selected.page, selected.key) == (self.page, key)
+        state = self.ha.get_state(binding.tap["entity"])
+        if not self.ha.online or state is None or state["state"] == "unavailable":
+            self._down(control, binding, binding.tap)  # which says what is wrong
+            return
+        if control in self._busy:  # nothing more to send, but the knobs can be had
+            if taken or binding.activate != "turning_on":
+                self._select(key, binding)
+            return
+        if binding.hold:  # a touch only takes the knobs: acting needs the hold
+            self._select(key, binding)
+            self._down(control, binding, binding.tap)
+            return
+        on = actions.is_on(state["state"])
+        service = binding.tap.get("service")
+        toggles = service in (None, "toggle", "media_play_pause")
+        turns_on = not on and (toggles or service in ("turn_on", "media_play"))
+        turns_off = on and (toggles or service in ("turn_off", "media_pause", "media_stop"))
+        mode = binding.activate
+        if mode == "only" or (mode == "first" and on and not taken):
+            self._select(key, binding)
+            return
+        self._down(control, binding, binding.tap)
+        if mode == "every" or (mode == "turning_on" and turns_on):
+            self._select(key, binding)
+        elif taken and turns_off:
+            self._deselect()
+        elif mode == "first" or taken:
+            self._select(key, binding)
+
+    def _select(self, key: int, binding: KeyBinding) -> None:
+        entity_id: str = binding.tap["entity"]
+        self._remember_hue(entity_id, self.ha.get_state(entity_id))
+        selected = self._selected
+        if not selected or (selected.page, selected.key) != (self.page, key):
+            self._deselect()  # with what was being held through the knobs
+            for held in [c for c in self._holds if c[0] == "dial" and c[1] in binding.knobs]:
+                self._cancel_hold(held, "a key took the knob")
+                self._override(held, None)
+            self._selected = _Selected(self.page, key, binding)
+            logger.info("Knobs: %s", entity_id)
+        self._used_knob = None
+        self._keep()
+
+    def _keep(self) -> None:
+        """The key keeps the knobs for the whole time again."""
+        if self._selected_timer:
+            self._selected_timer.cancel()
+        self._selected_timer = self._loop.call_later(self.config.knob_seconds, self._let_go)
+        self._dirty.set()
+
+    def _let_go(self) -> None:
+        sending = (*self._tunings.values(), *self._skips.values())
+        if self._holds or any(knob.sending for knob in sending):
+            self._keep()
+        else:
+            self._deselect()
+
+    def _deselect(self) -> None:
+        if self._selected_timer:
+            self._selected_timer.cancel()
+        self._selected_timer = None
+        if self._selected is None:
+            return
+        for control in self._knob_holds.values():
+            if self._cancel_hold(control, "the knobs were given back"):
+                self._override(control, None)
+        self._knob_holds.clear()
+        self._asked = None
+        self._selected = None
+        logger.info("Knobs: back to the page")
+        self._dirty.set()
+
+    def _press_tuned(self, index: int, selected: _Selected) -> None:
+        """Pressing a knob the key has does what the key does."""
+        if self._stopping:
+            return
+        self._gesture = time.monotonic()
+        self._used_knob = None
+        self._keep()
+        asked = self._asked
+        if asked and asked.index != index and self._control("key", selected.key) in self._holds:
+            self._ignored(f"press of knob {index}", "another knob is being held")
+            return
+        if asked and asked.index == index:
+            self._confirm_mode(selected, asked)
+            return
+        self._asked = None
+        self._press_for(index, selected, selected.binding.tap)
+
+    def _press_for(
+        self,
+        index: int,
+        selected: _Selected,
+        action: dict[str, Any],
+        then: Callable[[], None] | None = None,
+    ) -> None:
+        """Press the key of the knobs through one of them."""
+        control = self._control("key", selected.key)
+        idle = control not in self._holds
+        self._down(control, selected.binding, action, then)
+        if idle and control in self._holds:  # letting go of this knob ends this hold
+            self._knob_holds[index] = control
+
+    def _confirm_mode(self, selected: _Selected, asked: _Asked) -> None:
+        """The knob of a mode that switches on was pressed: send it, once held if protected."""
+        state = self.ha.get_state(asked.entity_id)
+        setting = params.read("mode", state) if self.ha.online else None
+        target = None if setting is None else setting.place(asked.name)
+        if target is None:
+            self._ignored(f"press of knob {asked.index}", f"{asked.entity_id} cannot be set now")
+            return
+
+        def send() -> None:
+            if self._asked != asked or self._selected is not selected:
+                return
+            self._asked = None
+            control = ("tune", asked.index, f"{asked.entity_id} mode")
+            knob = self._tunings.setdefault((asked.entity_id, "mode"), _Knob())
+            knob.target, knob.name, knob.confirmed = target, asked.name, True
+            knob.due = self._loop.time()
+            self._start(control, asked.entity_id, "mode", knob)
+
+        if not selected.binding.hold:
+            send()
+            return
+        service, data = setting.command(target)
+        action = {"entity": asked.entity_id, "service": service, **data}
+        self._press_for(asked.index, selected, action, send)
+
+    def _tune(self, index: int, selected: _Selected, direction: int) -> None:
+        if self._stopping:
+            return
+        if (held := self._knob_holds.pop(index, None)) and self._cancel_hold(
+            held, "the knob was turned"
+        ):
+            self._override(held, None)
+        param = selected.binding.knobs[index]
+        entity_id: str = selected.binding.tap["entity"]
+        selected.turning = index
+        self._gesture = time.monotonic()
+        self._used_knob = None
+        self._keep()
+        if param == "track":
+            self._skip(index, selected, direction)
+            return
+        state = self.ha.get_state(entity_id)
+        setting = None
+        if self.ha.online:
+            setting = params.read(param, state, self._hues.get(entity_id))
+        if setting is None:
+            self._ignored(f"turn of knob {index}", f"{param} of {entity_id} cannot be read now")
+            return
+        control = ("tune", index, f"{entity_id} {param}")
+        if self._overrides.get(control, ("",))[0] == "error":
+            self._override(control, None)
+        knob = self._tunings.setdefault((entity_id, param), _Knob())
+        current = setting.value if knob.held is None else knob.held
+        start = knob.held if knob.target is None else knob.target
+        if isinstance(setting, params.Choice):
+            asked = self._asked if param == "mode" else None
+            if asked and asked.entity_id == entity_id:
+                start = setting.place(asked.name)
+            elif start is not None:
+                start = setting.place(knob.name)
+            if knob.held is not None:
+                current = setting.place(knob.name)
+        value = setting.turned(direction, start)
+        if param == "mode" and self._ask(index, entity_id, state, setting, knob, value):
+            return
+        if knob.target is None and value == current:
+            return  # already at the end, or back to what is there
+        knob.target, knob.confirmed = value, False
+        knob.name = setting.names[value] if isinstance(setting, params.Choice) else None
+        wait = self._choice_seconds if param in params.CHOICES else self._knob_interval
+        # A list waits for the knob to rest; a level is sent while it turns.
+        if param in params.CHOICES or not knob.sending:
+            knob.due = self._loop.time() + wait
+        self._start(control, entity_id, param, knob)
+
+    def _ask(
+        self,
+        index: int,
+        entity_id: str,
+        state: dict,
+        setting: params.Choice,
+        knob: _Knob,
+        value: int,
+    ) -> bool:
+        """Hold back a mode that would switch the thermostat on, until its knob is pressed."""
+        on_its_way = state | {"state": "off"} if knob.sent == "off" else state
+        if params.switches_on(on_its_way, setting.names[value]):
+            if knob.sent is None:
+                knob.target = None  # what was waiting to be sent is no longer wanted
+            self._asked = _Asked(index, entity_id, setting.names[value])
+            self._wake()
+            return True
+        self._asked = None
+        return False
+
+    def _start(self, control: Control, entity_id: str, param: str, knob: _Knob) -> None:
+        if not knob.sending:
+            knob.sending = True
+            self._spawn(self._send_tuned(control, entity_id, param, knob))
+        self._wake()
+
+    async def _send_tuned(self, control: Control, entity_id: str, param: str, knob: _Knob) -> None:
+        """Send what is wanted of a parameter, one command at a time."""
+        domain = actions.domain_of(entity_id)
+        name = f"{param} of {entity_id}"
+        late = domain in actions.SLOW_REPORTING
+        started = time.monotonic()
+        try:
+            while True:
+                while (wait := knob.due - self._loop.time()) > 0:  # noqa: ASYNC110
+                    await asyncio.sleep(wait)  # each notch of a list moves the time on
+                wanted = knob.target, knob.name
+                if knob.target is None:
+                    return  # taken back while waiting
+                state = self.ha.get_state(entity_id)
+                setting = params.read(param, state, self._hues.get(entity_id))
+                if setting is None:
+                    raise RuntimeError("it can no longer be adjusted")
+                target, name_wanted = wanted
+                if isinstance(setting, params.Choice):
+                    target = setting.place(name_wanted)
+                    if target is None:
+                        raise RuntimeError("what was picked is no longer listed")
+                service, data = setting.command(target)
+                if param == "mode" and not knob.confirmed:
+                    if params.switches_on(state, name_wanted):
+                        logger.info("Not sent %s: it went off, and this would switch it on", name)
+                        return
+                before = self._changes.get(entity_id, 0)
+                knob.sent = name_wanted
+                async with asyncio.timeout(self._confirm_timeout):
+                    await self.ha.call_service(domain, service, entity_id, data)
+                    while not late and (knob.target, knob.name) == wanted:
+                        moved = self._state_moved
+                        state = self.ha.get_state(entity_id)
+                        changed = self._changes.get(entity_id, 0) != before
+                        if state and setting.reached(state, target, changed):
+                            break
+                        await moved.wait()
+                knob.sent = None
+                outcome = "Confirmed"
+                if late:  # accepted is all there is to know for now
+                    state = self.ha.get_state(entity_id)
+                    reported = self._changes.get(entity_id, 0) != before
+                    knob.release()
+                    if not (reported and state and setting.reached(state, target, True)):
+                        outcome = "Accepted"
+                        self._hold(knob, wanted[0])
+                if (knob.target, knob.name) == wanted:
+                    break
+                if param not in params.CHOICES:  # turns made meanwhile are merged
+                    knob.due = self._loop.time() + self._knob_interval
+            # The names of the sources are those of the user's devices: left out of the log.
+            value = "the chosen one" if param == "source" else setting.text(target)
+            logger.info("%s %s at %s in %.0f ms", outcome, name, value, _since(started))
+        except TimeoutError:
+            knob.release()
+            logger.error("No confirmation of %s within %gs", name, self._confirm_timeout)
+            self._show_error(control)
+        except Exception as error:
+            knob.release()
+            logger.error("Failed to adjust %s: %s", name, str(error) or type(error).__name__)
+            self._show_error(control)
+        finally:
+            knob.target = knob.sent = None
+            knob.sending = knob.confirmed = False
+            self._dirty.set()
+
+    def _skip(self, index: int, selected: _Selected, direction: int) -> None:
+        """Skip one track for a turn of the knob, however many notches it has."""
+        entity_id: str = selected.binding.tap["entity"]
+        if skip := self._skips.get(entity_id):
+            self._rest_skip(entity_id, skip)
+            return
+        service = None
+        if self.ha.online:
+            service = params.skip(self.ha.get_state(entity_id), direction)
+        if service is None:
+            self._ignored(f"turn of knob {index}", f"{entity_id} cannot skip now")
+            return
+        control = ("tune", index, f"{entity_id} track")
+        if self._overrides.get(control, ("",))[0] == "error":
+            self._override(control, None)
+        skip = self._skips[entity_id] = _Skip(service)
+        self._rest_skip(entity_id, skip)
+        key = self._control("key", selected.key)
+        self._spawn(self._send_skip(control, key, entity_id, skip))
+        self._wake()
+
+    def _rest_skip(self, entity_id: str, skip: _Skip) -> None:
+        if skip.timer:
+            skip.timer.cancel()
+        skip.timer = self._loop.call_later(self._choice_seconds, self._rested, entity_id, skip)
+
+    def _rested(self, entity_id: str, skip: _Skip) -> None:
+        skip.timer = None
+        self._end_skip(entity_id, skip)
+
+    def _end_skip(self, entity_id: str, skip: _Skip) -> None:
+        if not (skip.sending or skip.timer) and self._skips.get(entity_id) is skip:
+            del self._skips[entity_id]
+            self._dirty.set()
+
+    async def _send_skip(self, control: Control, key: Control, entity_id: str, skip: _Skip) -> None:
+        name = f"media_player.{skip.service} on {entity_id}"
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(self._confirm_timeout):
+                await self.ha.call_service("media_player", skip.service, entity_id, {})
+            logger.info("Accepted %s in %.0f ms", name, _since(started))
+        except Exception as error:
+            logger.error("Failed %s: %s", name, str(error) or type(error).__name__)
+            self._show_error(control)
+            if isinstance(error, HARefusedError) and error.status == 400:
+                self._explain(key, entity_id, skip.service)
+        finally:
+            skip.sending = False
+            self._end_skip(entity_id, skip)
+
+    def _forget_tunings(self) -> None:
+        for knob in self._tunings.values():
+            knob.release()
+        self._tunings.clear()
+        for skip in self._skips.values():
+            if skip.timer:
+                skip.timer.cancel()
+        self._skips.clear()
+
+    def _remember_hue(self, entity_id: str, state: dict | None) -> None:
+        if (hue := params.shown_hue(state)) is not None:
+            self._hues[entity_id] = hue
+
+    def _knobs_panel(self, selected: _Selected) -> KnobsPanel:
+        binding = selected.binding
+        entity_id: str = binding.tap["entity"]
+        domain = actions.domain_of(entity_id)
+        state = self.ha.get_state(entity_id)
+        attributes = state.get("attributes", {}) if state else {}
+        title = binding.label
+        if title is None:
+            title = str(attributes.get("friendly_name") or entity_id.split(".", 1)[1])
+        status = ""
+        if not self.ha.online:
+            status = "offline"
+        elif state is None:
+            status = "starting" if self.ha.starting else "missing"
+        elif state["state"] == "unavailable":
+            status = "unavailable"
+        columns = tuple(self._column(index, selected, state, status) for index in range(DIALS))
+        note = ""
+        measured = attributes.get("current_temperature")
+        if domain == "climate" and not status and isinstance(measured, (int, float)):
+            note = f"{measured:g}°"
+        return KnobsPanel(
+            title,
+            domain,
+            columns,
+            icon=binding.icon or icons.known(attributes.get("icon")),
+            status=status,
+            active=not status and actions.is_on(state["state"]),
+            note=note,
+        )
+
+    def _column(
+        self, index: int, selected: _Selected, state: dict | None, trouble: str
+    ) -> KnobColumn:
+        param = selected.binding.knobs.get(index)
+        if param is None:
+            return KnobColumn(self._left_to_page(index, selected.page), mine=False)
+        column = KnobColumn(params.NAMES[param], turning=selected.turning == index)
+        if trouble:
+            return column._replace(value="—", status="unavailable")
+        entity_id: str = selected.binding.tap["entity"]
+        failed = self._overrides.get(("tune", index, f"{entity_id} {param}"), ("",))[0]
+        if param == "track":
+            return self._track_column(column, entity_id, state, failed)
+        knob = self._tunings.get((entity_id, param))
+        wanted = knob.target if knob else None
+        column = column._replace(status=failed or ("pending" if wanted is not None else ""))
+        if wanted is None and knob:
+            wanted = knob.held
+        picked = knob.name if wanted is not None else None
+        asked = self._asked
+        if param == "mode" and asked and asked.index == index:
+            picked = asked.name
+            ask = "HOLD" if selected.binding.hold else "PRESS"
+            column = column._replace(status=failed or "pending", ask=ask)
+        if picked is not None:  # by its name: the list may have changed since
+            return column._replace(value=params.label(param, picked))
+        setting = params.read(param, state, self._hues.get(entity_id))
+        if setting is None:
+            word = "OFF" if state["state"] == "off" else "N/A"
+            return column._replace(value=word, status=failed or "unavailable")
+        shown = setting.value if wanted is None else wanted
+        if shown is None:
+            other = {"color_temp": "Colour", "color": "White"}.get(param, "—")
+            return column._replace(value=other)
+        hue = setting.hue(shown)
+        return column._replace(
+            value="" if hue is not None else setting.text(shown),
+            fraction=setting.fraction(shown),
+            hue=hue,
+        )
+
+    def _track_column(
+        self, column: KnobColumn, entity_id: str, state: dict, failed: str
+    ) -> KnobColumn:
+        if skip := self._skips.get(entity_id):
+            word = "Next ›" if skip.service == "media_next_track" else "‹ Previous"
+            return column._replace(value=word, status=failed or "pending")
+        if params.skip(state, 1) is None and params.skip(state, -1) is None:
+            word = "OFF" if state["state"] == "off" else "N/A"
+            return column._replace(value=word, status=failed or "unavailable")
+        title = state.get("attributes", {}).get("media_title")
+        return column._replace(value=str(title or "—"), status=failed)
+
+    def _left_to_page(self, index: int, page: str) -> str:
+        """The name of what a knob does when the key leaves it alone."""
+        binding = self.config.dials_on(page).get(index)
+        if binding is None:
+            return "—"
+        if binding.label:
+            return binding.label
+        action = binding.rotate or binding.press
+        domain = actions.domain_of(action["entity"])
+        if (binding.rotate or {}).get("adjust"):
+            return "Temperature"
+        if binding.rotate and domain in _TURNED:
+            return _TURNED[domain]
+        state = self.ha.get_state(action["entity"])
+        name = state.get("attributes", {}).get("friendly_name") if state else None
+        return str(name or action["entity"].split(".", 1)[1])
 
     # --- knobs ---
 
@@ -1187,8 +1821,10 @@ class DeckBridge:
             self._override(control, None)
         state = self.ha.get_state(entity_id)
         if not self.ha.online or state is None or state["state"] == "unavailable":
+            self._ignored(f"turn of knob {index}", _UNREADABLE)
             return  # the panel says why
-        level = knobs.read(domain, state, action.get("step"))
+        adjust = action.get("adjust")
+        level = knobs.read(domain, state, action.get("step"), adjust)
         knob.fixed = level is None
         if level is None:
             logger.warning("Knob %d: %s has no level to adjust", index, entity_id)
@@ -1204,10 +1840,12 @@ class DeckBridge:
         knob.target = value
         if not knob.sending:
             knob.sending = True
-            self._spawn(self._drive(control, entity_id, action.get("step")))
+            self._spawn(self._drive(control, entity_id, action.get("step"), adjust))
         self._wake()
 
-    async def _drive(self, control: Control, entity_id: str, step: float | None) -> None:
+    async def _drive(
+        self, control: Control, entity_id: str, step: float | None, adjust: str | None
+    ) -> None:
         """Send the wanted level, one command at a time; turns made meanwhile are merged."""
         _, index, scope = control
         domain = actions.domain_of(entity_id)
@@ -1218,7 +1856,7 @@ class DeckBridge:
                 await asyncio.sleep(self._knob_interval)
                 target = knob.target
                 state = self.ha.get_state(entity_id)
-                level = knobs.read(domain, state, step) if state else None
+                level = knobs.read(domain, state, step, adjust) if state else None
                 if level is None:
                     raise RuntimeError("the entity can no longer be adjusted")
                 service, data = level.command(target)
@@ -1228,7 +1866,7 @@ class DeckBridge:
                     while domain not in actions.SLOW_REPORTING and knob.target == target:
                         moved = self._state_moved
                         state = self.ha.get_state(entity_id)
-                        if state and knobs.reached(domain, state, target):
+                        if state and knobs.reached(domain, state, target, adjust):
                             break
                         await moved.wait()
                 outcome = "Confirmed"
@@ -1236,7 +1874,7 @@ class DeckBridge:
                     state = self.ha.get_state(entity_id)
                     reported = self._changes.get(entity_id, 0) != before
                     knob.release()
-                    if not (reported and state and knobs.reached(domain, state, target)):
+                    if not (reported and state and knobs.reached(domain, state, target, adjust)):
                         outcome = "Accepted"
                         self._hold(knob, target)
                 if knob.target == target:
@@ -1298,11 +1936,16 @@ class DeckBridge:
         if self._stopping:
             return None  # the deck keeps its pictures: leave it the clock
         self._follow_player()
+        if self._refusal and not (self._code or self._notice()):
+            return self._refusal
         index = self._used_knob
         binding = None if index is None else self.config.dials_on(self.page).get(index)
         if binding is None:
-            said = self._code or self._notice() or self._posted()
-            return said or self._announce or self.window_look(self.page)
+            if said := self._code or self._notice():
+                return said
+            if self._selected:
+                return self._knobs_panel(self._selected)
+            return self._posted() or self._announce or self.window_look(self.page)
         action = binding.rotate or binding.press
         entity_id: str = action["entity"]
         domain = actions.domain_of(entity_id)
@@ -1311,7 +1954,9 @@ class DeckBridge:
         label = binding.label
         if label is None:
             label = str(attributes.get("friendly_name") or entity_id.split(".", 1)[1])
-        panel = Panel(label, domain, icon=binding.icon or icons.known(attributes.get("icon")))
+        adjust = (binding.rotate or {}).get("adjust")
+        own = _COLOR_TEMP_ICON if adjust else icons.known(attributes.get("icon"))
+        panel = Panel(label, domain, icon=binding.icon or own)
         if not self.ha.online:
             return panel._replace(status="offline")
         if state is None:
@@ -1329,7 +1974,9 @@ class DeckBridge:
                 status="pending",
             )
         status = override or ("pending" if knob.target is not None else "")
-        level = knobs.read(domain, state, action.get("step"))
+        level = knobs.read(domain, state, action.get("step"), adjust)
+        if level is None and domain in knobs.NUMBERS:
+            return panel._replace(value="—", status=status or "unavailable")
         if level is None:
             on = actions.is_on(state["state"])
             return panel._replace(
@@ -1340,7 +1987,7 @@ class DeckBridge:
         wanted = knob.held if knob.target is None else knob.target
         value = level.value if wanted is None else wanted
         active = level.active
-        if knob.target is not None and domain in ("light", "cover"):
+        if knob.target is not None and domain in _OFF_AT_ZERO:
             active = value > 0
         return panel._replace(
             value=level.text(value), fraction=level.fraction(value), active=active, status=status
@@ -1357,13 +2004,23 @@ class DeckBridge:
     def _state_changed(self, entity_id: str, state: dict | None) -> None:
         self._changes[entity_id] = self._changes.get(entity_id, 0) + 1
         domain = actions.domain_of(entity_id)
+        self._remember_hue(entity_id, state)
         for (index, scope), knob in self._knobs.items():
             binding = self.config.dials_on(scope).get(index)
             if knob.held is None or not binding or not binding.rotate:
                 continue
             if binding.rotate["entity"] == entity_id:
-                if state and knobs.reached(domain, state, knob.held):
+                if state and knobs.reached(domain, state, knob.held, binding.rotate.get("adjust")):
                     knob.release()
+        for (tuned, param), knob in self._tunings.items():
+            if knob.held is None or tuned != entity_id:
+                continue
+            setting = params.read(param, state, self._hues.get(entity_id))
+            held = knob.held
+            if isinstance(setting, params.Choice):
+                held = setting.place(knob.name)
+            if setting and held is not None and setting.reached(state, held, True):
+                knob.release()
         settings = self.config.standby
         if settings and settings.entity == entity_id:
             self._rest_check()
@@ -1377,7 +2034,7 @@ class DeckBridge:
             self.ha_losses += 1
             if self._cover is None:
                 self._cover_path = None  # worth another try later
-            for knob in self._knobs.values():
+            for knob in (*self._knobs.values(), *self._tunings.values()):
                 knob.release()  # everything is read again on reconnection
         self._wake()
         self._rest_check()
@@ -1412,6 +2069,28 @@ class DeckBridge:
 
         self._loop.call_later(self._error_seconds, self._expire, control, marker)
 
+    def _explain(self, control: Control, entity_id: str, service: str) -> None:
+        """Say on the window why a command was refused, where the reason is plain to see."""
+        state = self.ha.get_state(entity_id)
+        if actions.domain_of(entity_id) != "media_player" or not state:
+            return
+        if state["state"] in actions.PLAYER_BUSY or not service.startswith("media_"):
+            return
+        kind, index, page = control
+        if not self._known(page):
+            return
+        binding = getattr(self.config, f"{kind}s_on")(page).get(index)
+        name = (binding and binding.label) or state.get("attributes", {}).get("friendly_name")
+        said = Notice(str(name or entity_id.split(".", 1)[1]), "Nothing playing", True)
+        self._refusal = said
+        self._loop.call_later(self._error_seconds, self._unexplain, said)
+        self._wake()
+
+    def _unexplain(self, said: Notice) -> None:
+        if self._refusal is said:
+            self._refusal = None
+            self._wake()
+
     def _expire(self, control: Control, marker: object) -> None:
         """Remove an override, unless something newer has replaced it."""
         if self._overrides.get(control, (None, None))[1] is marker:
@@ -1421,7 +2100,17 @@ class DeckBridge:
         look = self._face(key, binding, page)
         guarded = binding.hold and bool(binding.tap) and look.view != "hold"
         marked = (self.page if page is None else page, key) in self.marks and look.view != "hold"
-        return look._replace(hide=binding.hide, order=binding.order, guarded=guarded, marked=marked)
+        selected = self._selected
+        shown_on = self.page if page is None else page
+        return look._replace(
+            hide=binding.hide,
+            order=binding.order,
+            guarded=guarded,
+            marked=marked,
+            selected=bool(selected)
+            and (selected.page, selected.key) == (shown_on, key)
+            and look.view != "hold",
+        )
 
     def _face(self, key: int, binding: KeyBinding, page: str | None) -> Look:
         page = self.page if page is None else page
@@ -1440,12 +2129,16 @@ class DeckBridge:
             name = attributes.get("friendly_name") or entity_id.split(".", 1)[1]
             label = command[0] if command else str(name)
         own = command[1] if command else icons.known(attributes.get("icon"))
+        own = _COLOR_TEMP_ICON if binding.adjust else own
         icon = binding.icon or own
         view = self._view(key, binding, domain, state, page)
         if view == "hold":
             return Look(view, label, domain, held=self._progress[("key", key, page)])
-        if binding.style == "gauge" and view in ("on", "off", "pending"):
-            view, gauge = self._gauge(entity_id, domain, state, view, page)
+        only = actions.only_shows(domain, action)  # such a key is always an instrument
+        if only and view == "neutral":
+            view = "unavailable" if state["state"] == "unknown" else "on"
+        if (binding.style == "gauge" or only) and view in ("on", "off", "pending"):
+            view, gauge = self._gauge(entity_id, domain, state, view, page, binding.adjust)
             if gauge:
                 return Look(view, label, domain, icon, gauge=gauge)
         value = None
@@ -1457,6 +2150,7 @@ class DeckBridge:
     def move_look(self, binding: KeyBinding) -> Look:
         """What a key or button that shows another page looks like."""
         target = binding.page
+        dot = False
         if target in _MOVE_LOOKS:
             label, icon = _MOVE_LOOKS[target]
             opens = False
@@ -1464,12 +2158,20 @@ class DeckBridge:
             opens = self.config.is_sub(target)
             known = self._known(target)
             label = self.config.title(target) if known else target
-            icon = _SUB_ICON if opens else _PAGE_ICON
+            icon = (known and self.config.icon_on(target)) or (_SUB_ICON if opens else _PAGE_ICON)
+            dot = known and self._anything_on(target)
         label = label if binding.label is None else binding.label
-        return Look("neutral", label, icon=binding.icon or icon, opens=opens)
+        return Look("neutral", label, icon=binding.icon or icon, opens=opens, dot=dot)
+
+    def _anything_on(self, page: str) -> bool:
+        """Whether Home Assistant says now that something counting for the page is on."""
+        if not self.ha.online:
+            return False
+        watched = activity.watched(self.config, page)
+        return any(activity.lit(entity_id, self.ha.get_state(entity_id)) for entity_id in watched)
 
     def _gauge(
-        self, entity_id: str, domain: str, state: dict, view: str, page: str
+        self, entity_id: str, domain: str, state: dict, view: str, page: str, adjust: str | None
     ) -> tuple[str, tuple[str, float, bool] | None]:
         """View and level of an instrument key, in step with the knobs on the same entity."""
         wanted = None
@@ -1478,6 +2180,8 @@ class DeckBridge:
             action = binding.rotate or binding.press
             if not action or action["entity"] != entity_id:
                 continue
+            if (binding.rotate or {}).get("adjust") != adjust:
+                continue  # it turns something else of the same entity
             step = action.get("step")
             scope = self.config.scope("dials", page, index)
             knob = self._knob(index, scope)
@@ -1488,12 +2192,18 @@ class DeckBridge:
                 view = "pending"
             held = knob.held if knob.target is None else knob.target
             wanted = wanted if held is None else held
-        level = knobs.read(domain, state, step)
+        param = adjust or _GAUGED.get(domain)
+        if tuning := self._tunings.get((entity_id, param)):
+            if tuning.target is not None:
+                view, wanted = "pending", tuning.target
+            elif tuning.held is not None:
+                wanted = tuning.held
+        level = knobs.read(domain, state, step, adjust)
         if level is None:
             return view, None
         value = level.value if wanted is None else wanted
         active = actions.is_on(state["state"]) if domain == "media_player" else level.active
-        if wanted is not None and domain in ("light", "cover"):
+        if wanted is not None and domain in _OFF_AT_ZERO:
             active = value > 0
         if view != "pending":
             view = "on" if active else "off"
@@ -1549,6 +2259,7 @@ class DeckBridge:
             order=look.order,
             guarded=look.guarded,
             marked=look.marked,
+            selected=look.selected,
         )
 
     def _draw_key(self, key: int, look: Look) -> None:
@@ -1609,6 +2320,8 @@ class DeckBridge:
                 return self.renderer.render_playing(**shown._replace(cover=cover)._asdict())
             if isinstance(shown, window.Readings):
                 return self.renderer.render_values(shown.rows, shown.style)
+            if isinstance(shown, KnobsPanel):
+                return self.renderer.render_knobs(**shown._asdict())
             if isinstance(shown, window.PageName):
                 return self.renderer.render_page_name(**shown._asdict())
             return self.renderer.render_panel(**shown._asdict())

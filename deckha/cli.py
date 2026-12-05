@@ -9,7 +9,7 @@ import signal
 import sys
 from pathlib import Path
 
-from deckha import __version__
+from deckha import __version__, report
 from deckha.bridge import health, watchdog
 from deckha.bridge.config import DEFAULT_CONFIG_PATH, BridgeConfig
 from deckha.bridge.core import DeckBridge
@@ -83,6 +83,8 @@ def main() -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+    memory = report.LogMemory()
+    logging.getLogger().addHandler(memory)
 
     try:
         config = BridgeConfig.load(args.config)
@@ -103,7 +105,9 @@ def main() -> None:
     bridge = DeckBridge(config)
     editor = None
     if args.web_port:
-        editor = WebEditor(bridge, args.config, host=args.web_host, port=args.web_port)
+        editor = WebEditor(
+            bridge, args.config, host=args.web_host, port=args.web_port, memory=memory
+        )
     try:
         lost = asyncio.run(_run(bridge, editor))
     except DeckNotAvailableError as e:

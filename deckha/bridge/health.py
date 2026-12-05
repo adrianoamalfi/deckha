@@ -28,6 +28,11 @@ def line(bridge: DeckBridge, seconds: float, memory: int | None) -> str:
     ha = "online" if bridge.ha.online else "offline"
     text = f"Health: up {seconds / 3600:.1f} h, Home Assistant {ha}, connections lost: "
     text += str(bridge.ha_losses)
+    if bridge.last_input is None:
+        last = "none yet"
+    else:
+        last = f"last {(time.monotonic() - bridge.last_input) / 60:.0f} min ago"
+    text += f", deck reports {bridge.deck.reports}, inputs {bridge.inputs} ({last})"
     return text if memory is None else f"{text}, memory {memory} MB"
 
 

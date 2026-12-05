@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 PROTOCOL_INTERFACE = 0
 _POLL_SECONDS = 0.01
+_UNKNOWN_EVERY = 60.0  # seconds between two lines about reports nobody understands
 
 
 class DeckNotAvailableError(RuntimeError):
@@ -72,6 +73,9 @@ class DeckDevice(EventEmitter):
         self._window_picture = False
         self._beat = 0.0  # when the deck thread last went round
         self.connected = False
+        self.reports = 0  # received from the deck since the start
+        self._unknown = 0  # not understood, and not yet written about
+        self._unknown_at = float("-inf")
 
     def silence(self) -> float:
         """Seconds the deck thread has been stuck; it goes round many times a second."""
@@ -176,8 +180,11 @@ class DeckDevice(EventEmitter):
                 if not raw:
                     self._stop.wait(_POLL_SECONDS)
                     continue
+                self.reports += 1
                 self.emit("report", {"length": len(raw), "head": raw[:16].hex()})
                 event = protocol.parse_report(raw)
+                if event and event[0] == "unknown":
+                    self._note_unknown(event[1]["report"])
                 if event:
                     self.emit(*event)
         except (OSError, ValueError) as e:
@@ -185,6 +192,12 @@ class DeckDevice(EventEmitter):
                 logger.error("D200X connection lost: %s", e)
                 self.connected = False
                 self.emit("disconnected", {"reason": str(e)})
+
+    def _note_unknown(self, report: str) -> None:
+        self._unknown += 1
+        if time.monotonic() - self._unknown_at >= _UNKNOWN_EVERY:
+            logger.info("Unknown report from the deck (%d since last): %s", self._unknown, report)
+            self._unknown, self._unknown_at = 0, time.monotonic()
 
 
 def _black_window() -> bytes:

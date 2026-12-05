@@ -12,6 +12,8 @@ from typing import Any
 
 import yaml
 
+from deckha.bridge import params
+from deckha.bridge.knobs import COLOR_TEMP
 from deckha.bridge.rest import AutoPage, RestSettings
 from deckha.bridge.window import MAX_VALUES, STYLES, VIEWS
 from deckha.hid.layout import BUTTONS, DIALS, KEY_COLS, LCD_KEYS
@@ -30,25 +32,40 @@ DEFAULT_CONFIG_PATH = Path("/etc/deckha/keys.yaml")
 
 _SETTINGS = (
     "home_assistant", "brightness", "keys", "dials", "buttons", "pages", "window", "values",
-    "values_style", "standby", "home_after", "auto_pages",
+    "values_style", "standby", "home_after", "auto_pages", "knob_seconds",
 )  # fmt: skip
 _CONNECTION = ("url", "token")
-_KEY_SETTINGS = ("tap", "page", "label", "icon", "style", "show_state", "hold", "hide", "order")
+_KEY_SETTINGS = (
+    "tap", "page", "label", "icon", "style", "adjust", "show_state", "hold", "hide", "order",
+    "knobs", "activate",
+)  # fmt: skip
 _BUTTON_SETTINGS = ("tap", "page", "label", "hold")
 _DIAL_SETTINGS = ("rotate", "press", "label", "icon", "hold")
-_SHORT_DIAL = ("entity", "step")
-_TURN_SETTINGS = ("entity", "step", "service", "param")  # the last two are explained apart
+_SHORT_DIAL = ("entity", "step", "adjust")
+_TURN_SETTINGS = (
+    "entity",
+    "step",
+    "adjust",
+    "service",
+    "param",
+)  # the last two are explained apart
 _STANDBY_SETTINGS = ("after", "dim", "off_after", "hours", "when")
 _WHEN_SETTINGS = ("entity", "state")
 _RULE_SETTINGS = ("entity", "state", "page")
 _HOURS = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)\s*-\s*([01]?\d|2[0-3]):([0-5]\d)")
-_PAGE_SETTINGS = ("title", "sub", "keys", "dials", "buttons", "window", "values", "values_style")
-_HOME_SETTINGS = ("title", "window")  # the rest of the first page is at the top of the file
+_PAGE_SETTINGS = (
+    "title", "sub", "icon", "dot", "keys", "dials", "buttons", "window", "values", "values_style",
+)  # fmt: skip
+_HOME_SETTINGS = ("title", "icon", "dot", "window")  # the rest is at the top of the file
 _WINDOW_SETTINGS = ("views", "player")
 _VALUE_SETTINGS = ("entity", "label", "icon", "min", "max")
 _PAGE_NAME = re.compile(r"[a-z0-9_-]{1,30}")
 
 HOME = "home"  # the page made of keys, dials and buttons at the top of the file
+# What touching a key that has knobs does: the first is the usual one.
+ACTIVATE = ("first", "every", "turning_on", "only")
+KNOB_SECONDS = 10  # without a touch, until the knobs are the page's again
+KNOB_TIMES = (3, 600)
 MOVES = ("next", "previous", "back")  # what a page: setting can say besides a page's name
 PARTS = ("state", "icon", "label")  # of a key, from the top as usually drawn
 
@@ -158,6 +175,15 @@ def _seconds(where: str, minutes: object) -> float | None:
     return minutes * 60
 
 
+def _knob_seconds(value: object) -> float:
+    low, high = KNOB_TIMES
+    if value is None:
+        return KNOB_SECONDS
+    if not (_is_finite_number(value) and low <= value <= high):
+        raise ValueError(f"knob_seconds: expected a number of seconds from {low} to {high}")
+    return value
+
+
 def _hours(value: object) -> tuple[int, int] | None:
     if value is None:
         return None
@@ -219,10 +245,13 @@ class KeyBinding:
     label: str | None = None
     show_state: bool | None = None  # None: decided by the entity's domain
     style: str | None = None  # "gauge": the key shows the entity's level
+    adjust: str | None = None  # "color_temp": the instrument key of a lamp shows that
     hold: bool = False  # tap and press act only when held down
     page: str | None = None  # pressing shows another page instead: a move or a name
     hide: tuple[str, ...] = ()  # parts of the key not shown
     order: tuple[str, ...] = ()  # parts from the top; empty: the usual order
+    knobs: dict[int, str] = field(default_factory=dict)  # what each knob turns once touched
+    activate: str | None = None  # what a touch of such a key does, one of ACTIVATE
 
 
 @dataclass
@@ -237,6 +266,8 @@ class Page:
     window: str | None = None  # the view the wide window shows on arriving here
     values: list[WindowValue] | None = None  # None: those of the first page
     values_style: str | None = None  # None: that of the first page
+    icon: str | None = None  # of the keys that open it
+    dot: tuple[str, ...] | None = None  # what lights their dot; None: automatic, empty: nothing
 
 
 @dataclass
@@ -274,10 +305,13 @@ class BridgeConfig:
     values: list[WindowValue] = field(default_factory=list)  # of the first page
     home_window: str | None = None
     values_style: str | None = None  # of the first page
+    home_icon: str | None = None
+    home_dot: tuple[str, ...] | None = None
     directory: Path | None = None  # icon files are relative to the config file
     standby: RestSettings | None = None
     home_after: float | None = None  # seconds without a touch before the first page is back
     auto_pages: list[AutoPage] = field(default_factory=list)  # the first that holds wins
+    knob_seconds: float = KNOB_SECONDS
 
     # --- pages ---
 
@@ -292,6 +326,12 @@ class BridgeConfig:
         if name == HOME:
             return self.home_title or "Home"
         return self.pages[name].title or name
+
+    def icon_on(self, name: str) -> str | None:
+        return self.home_icon if name == HOME else self.pages[name].icon
+
+    def dot_on(self, name: str) -> tuple[str, ...] | None:
+        return self.home_dot if name == HOME else self.pages[name].dot
 
     def keys_on(self, name: str) -> dict[int, KeyBinding]:
         if name == HOME:
@@ -397,15 +437,19 @@ class BridgeConfig:
             if not isinstance(sub, bool):
                 raise ValueError(f"{where}.sub: expected true or false, found {sub!r}")
             window = cls._parse_view(f"{where}.window", data.get("window"))
+            icon = cls._parse_page_icon(f"{where}.icon", data.get("icon"))
+            dot = cls._parse_dot(f"{where}.dot", data.get("dot"))
             if name == HOME:
                 if set(data) - set(_HOME_SETTINGS):
                     raise ValueError(
-                        f"{where}: only title and window can be set here; the first page's keys, "
+                        f"{where}: only title, icon, dot and window can be set here; the first "
+                        "page's keys, "
                         "dials, buttons and values are at the top of the file"
                     )
                 config.home_title, config.home_window = title, window
+                config.home_icon, config.home_dot = icon, dot
                 continue
-            page = Page(title=title, sub=sub, window=window)
+            page = Page(title=title, sub=sub, window=window, icon=icon, dot=dot)
             page.values_style = cls._parse_style(f"{where}.values_style", data.get("values_style"))
             if "values" in data:
                 page.values = cls._parse_values(f"{where}.values", data["values"])
@@ -417,7 +461,30 @@ class BridgeConfig:
         config.standby = _standby(raw.get("standby"))
         config.home_after = _seconds("home_after", raw.get("home_after"))
         config.auto_pages = _rules(raw.get("auto_pages"), config)
+        config.knob_seconds = _knob_seconds(raw.get("knob_seconds"))
         return config
+
+    @staticmethod
+    def _parse_page_icon(where: str, icon: object) -> str | None:
+        if icon is not None and not icons.known(icon):
+            raise ValueError(f"{where}: expected the mdi:<name> of an existing icon")
+        return icon
+
+    @staticmethod
+    def _parse_dot(where: str, dot: object) -> tuple[str, ...] | None:
+        """true or nothing: automatic; false (or off): never; a list: only those."""
+        if dot is None or dot is True:
+            return None
+        if dot is False:
+            return ()
+        if not isinstance(dot, list):
+            raise ValueError(f"{where}: expected true, false or a list of entity ids")
+        if not dot:
+            raise ValueError(f"{where}: name at least one entity, or write dot: false")
+        found = tuple(_entity(where, entity) for entity in dot)
+        if len(set(found)) < len(found):
+            raise ValueError(f"{where}: write each entity once")
+        return found
 
     @staticmethod
     def _parse_view(where: str, view: object) -> str | None:
@@ -564,7 +631,7 @@ class BridgeConfig:
             raise ValueError(f"{where}: use either entity or rotate, not both")
         if short:
             # Short form: one entity, adjusted by turning and toggled by pressing.
-            turn = {key: data[key] for key in ("entity", "step") if key in data}
+            turn = {key: data[key] for key in _SHORT_DIAL if key in data}
             data = data | {"rotate": turn, "press": data.get("press") or {"entity": data["entity"]}}
         binding = cls._parse_binding(where, data)
         if binding.rotate:
@@ -574,6 +641,7 @@ class BridgeConfig:
                         f"{where}.rotate.{name} is not supported: "
                         "what a knob adjusts follows the entity's type"
                     )
+            cls._check_adjust(where, binding.rotate.get("adjust"), binding.rotate["entity"])
             step = binding.rotate.get("step")
             if step is not None and not (isinstance(step, (int, float)) and step > 0):
                 raise ValueError(f"{where}.step: expected a positive number, found {step!r}")
@@ -630,18 +698,27 @@ class BridgeConfig:
         if style is not None:
             if style != "gauge" or not gauge or not data.get("tap"):
                 raise ValueError(f"{where}.style: only gauge is known, on a key with a tap entity")
+        adjust = data.get("adjust") if gauge else None
+        if adjust is not None:
+            if style != "gauge":
+                raise ValueError(f"{where}.adjust: only for a key with style: gauge")
+            BridgeConfig._check_adjust(where, adjust, data["tap"]["entity"])
         hold = data.get("hold", False)
         if not isinstance(hold, bool):
             raise ValueError(f"{where}.hold: expected true or false, found {hold!r}")
         if hold and not (data.get("tap") or data.get("press")):
             raise ValueError(f"{where}.hold: there is no press to hold, add tap or press")
         hide, order = BridgeConfig._parse_parts(where, data)
+        turned, activate = BridgeConfig._parse_knobs(where, data)
         return KeyBinding(
+            knobs=turned,
+            activate=activate,
             hide=hide,
             order=order,
             page=page,
             hold=hold,
             style=style,
+            adjust=adjust,
             tap=data.get("tap"),
             rotate=data.get("rotate"),
             press=data.get("press"),
@@ -649,6 +726,45 @@ class BridgeConfig:
             label=data.get("label"),
             show_state=data.get("show_state"),
         )
+
+    @staticmethod
+    def _parse_knobs(where: str, data: dict) -> tuple[dict[int, str], str | None]:
+        """What the knobs turn once the key is touched, and what the touch does."""
+        written, activate = data.get("knobs"), data.get("activate")
+        if written is None:
+            if activate is not None:
+                raise ValueError(f"{where}.activate: only for a key with knobs")
+            return {}, None
+        tap = data.get("tap")
+        domain = tap["entity"].split(".", 1)[0] if tap else ""
+        if domain not in params.PARAMETERS:
+            raise ValueError(
+                f"{where}.knobs: only for a key whose tap entity is a light, fan, "
+                "climate or media player"
+            )
+        found: dict[int, str] = {}
+        for index, param in _group(f"{where}.knobs", written).items():
+            if str(index) not in [str(dial) for dial in range(DIALS)]:
+                raise ValueError(f"{where}.knobs.{_shown(index)}: use 0, 1 or 2")
+            if param not in params.PARAMETERS[domain]:
+                known = ", ".join(params.PARAMETERS[domain])
+                raise ValueError(f"{where}.knobs.{index}: a {domain} has {known}")
+            if param in found.values() or int(index) in found:
+                raise ValueError(f"{where}.knobs: give each knob and each parameter once")
+            found[int(index)] = param
+        if not found:
+            raise ValueError(f"{where}.knobs: name at least one knob, or leave knobs out")
+        activate = ACTIVATE[0] if activate is None else activate
+        if activate not in ACTIVATE:
+            raise ValueError(f"{where}.activate: use one of {', '.join(ACTIVATE)}")
+        return found, activate
+
+    @staticmethod
+    def _check_adjust(where: str, adjust: object, entity: str) -> None:
+        if adjust is None:
+            return
+        if adjust != COLOR_TEMP or not entity.startswith("light."):
+            raise ValueError(f"{where}.adjust: only color_temp is known, and only for a light")
 
     @staticmethod
     def _parse_parts(where: str, data: dict) -> tuple[tuple[str, ...], tuple[str, ...]]:

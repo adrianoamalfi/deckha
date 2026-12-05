@@ -15,6 +15,7 @@ class FakeDeck(EventEmitter):
         self.images: dict[int, bytes] = {}
         self.window: bytes | None = None  # None: the clock
         self.silent_for = 0.0
+        self.reports = 0
 
     def silence(self) -> float:
         return self.silent_for

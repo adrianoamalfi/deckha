@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const KEYS = 13;
 const COLUMNS = 5;
-const TURNABLE = { light: ["brightness", 5, "%"], media_player: ["volume", 5, "%"], climate: ["temperature", 0.5, "°"], cover: ["position", 10, "%"] };
+const TURNABLE = { light: ["brightness", 5, "%"], media_player: ["volume", 5, "%"], climate: ["temperature", 0.5, "°"], cover: ["position", 10, "%"], fan: ["speed"], number: ["value"], input_number: ["value"] }; // no step: the entity says its own
 const FORMS = { key: "key-form", dial: "dial-form", button: "button-form", window: "window-form", page: "page-form", fixed: "fixed-view", settings: "settings-view" };
 const VIEWS = { clock: "Clock", playing: "Now playing", values: "Values" };
 const VALUES = [1, 2, 3];
@@ -25,6 +25,7 @@ let dirty = false;
 const half = new Set(); // the forms of the settings with changes not yet saved
 let timer = null;
 let previewTimer = null;
+let nameCut = false; // the last preview could not show the whole name
 let previewAsked = 0;
 let previewProblem = ""; // the message the preview itself has put up
 let iconTimer = null;
@@ -47,21 +48,27 @@ class Refused extends Error {
   }
 }
 
-async function call(method, url, body) {
+async function ask(method, url, body) {
+  const file = body instanceof Blob; // sent as it is
   let reply;
   try {
     reply = await fetch(url, {
       method,
-      headers: { "X-DeckHA": "1", ...(body ? { "Content-Type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { "X-DeckHA": "1", ...(body && !file ? { "Content-Type": "application/json" } : {}) },
+      body: file ? body : body ? JSON.stringify(body) : undefined,
     });
   } catch {
     throw new Refused(0, { error: "DeckHA does not answer. Is it running?" });
   }
-  if (reply.ok) return reply.headers.get("Content-Type").startsWith("image/") ? reply.blob() : reply.json();
+  if (reply.ok) return reply;
   const problem = await reply.json().catch(() => ({}));
   if (reply.status === 401) showPairing();
   throw new Refused(reply.status, problem);
+}
+
+async function call(method, url, body) {
+  const reply = await ask(method, url, body);
+  return reply.headers.get("Content-Type").startsWith("image/") ? reply.blob() : reply.json();
 }
 
 function status(text, kind) {
@@ -261,7 +268,7 @@ function drawControls(kind, group, controls) {
 // What turning and pushing a knob do, in a few words.
 function dialDoes(binding) {
   const kind = TURNABLE[binding.turn.split(".")[0]];
-  const turn = binding.turn ? `turn: ${kind ? kind[0] : "level"}` : "";
+  const turn = binding.turn ? `turn: ${binding.adjust ? "colour temp." : kind ? kind[0] : "level"}` : "";
   const push = binding.press === "same" ? "push: same" : binding.press === "other" ? `push: ${(entities.get(binding.pressEntity) || {}).name || binding.pressEntity}` : "";
   return [turn, push].filter(Boolean).join("\n");
 }
@@ -333,7 +340,6 @@ function drawPages() {
   $("page-menu").hidden = true;
   const first = deck.page === HOME;
   $("page-left").hidden = $("page-right").hidden = first;
-  $("page-edit").textContent = first ? "Rename…" : "Rename or remove…";
 }
 
 async function showPage(name) {
@@ -435,7 +441,9 @@ function select(target, again) {
     if (kind !== target.kind) target = { kind, index: target.index };
   }
   selected = target;
+  nameCut = false; // until its own preview says otherwise
   version = deck.version;
+  if (!again) forgetRestore();
   if (!again || target.kind !== "settings") half.clear();
   dirty = half.size > 0;
   disarm();
@@ -469,6 +477,8 @@ const FILL = {
     $("title").textContent = opened ? nameOf(opened) : "Empty key";
     $("where").textContent = `${pageTitle(deck.page)} · ${placeOf("key", index)}`;
     fillDoes("", binding);
+    fillKnobs(binding);
+    $("adjust").value = binding.adjust || "";
     $("entity").value = binding.entity;
     $("label").value = binding.label;
     fillIcon("icon", binding);
@@ -488,6 +498,7 @@ const FILL = {
     $("where").textContent = pageTitle(deck.page);
     $("turn").value = binding.turn;
     $("step").value = binding.step ?? "";
+    $("dial-adjust").value = binding.adjust || "";
     document.querySelector(`input[name=press][value="${binding.press}"]`).checked = true;
     $("press-entity").value = binding.pressEntity;
     $("dial-label").value = binding.label;
@@ -548,6 +559,13 @@ const FILL = {
     $("page-title-hint").textContent = name === HOME ? "The first page. Empty: Home" : "";
     document.querySelector(`input[name=kind][value="${found && found.sub ? "sub" : ""}"]`).checked = true;
     $("page-kind").hidden = name === HOME;
+    $("page-icon").value = found ? found.icon : "";
+    if (found && found.icon) knownIcons.add(found.icon);
+    $("page-icons").replaceChildren();
+    const dot = found ? found.dot : true;
+    const mode = dot === true ? "auto" : dot === false ? "off" : "chosen";
+    document.querySelector(`input[name=dot][value=${mode}]`).checked = true;
+    fillDot(Array.isArray(dot) ? dot : []);
     form.querySelector(".remove").hidden = !found || name === HOME;
     form.querySelector(".save").textContent = found ? "Save" : "Add page";
   },
@@ -673,6 +691,7 @@ function fillBehaviour() {
   $("quiet-entity").value = rest.entity;
   $("quiet-state").value = rest.state;
   $("home-after").value = homeAfter ?? "";
+  $("knob-seconds").value = deck.behaviour.knobSeconds;
   $("rules").replaceChildren();
   for (const rule of rules) addRule(rule);
   describeBehaviour();
@@ -728,6 +747,8 @@ function behaviourForm() {
       state: $("quiet-state").value,
     },
     homeAfter: minutes($("home-after")),
+    // Empty is the usual ten seconds.
+    knobSeconds: $("knob-seconds").validity.badInput ? -1 : Number($("knob-seconds").value || 10),
     rules: [...$("rules").children].map((row) => ({
       entity: row.querySelector(".rule-entity").value.trim(),
       state: row.querySelector(".rule-state").value,
@@ -792,7 +813,10 @@ function setHold(prefix, on) {
 }
 
 function holdHint(prefix, entity, what) {
-  const text = entity && entity.risk
+  const shows = entity && ["number", "input_number"].includes(entity.domain);
+  const text = shows
+    ? "A number only shows its value: pressing does nothing. Turn a knob to set it."
+    : entity && entity.risk
     ? `Choose Hold here (${entity.risk}): a ${what} that acts at once is refused.`
     : held(prefix) ? "The same action, only after 1 second of holding, so it is not run by mistake. There is no second action."
       : "Runs as soon as it is pressed.";
@@ -840,18 +864,23 @@ function describeWindow() {
 function describe() {
   if (!deck) return;
   if (selected && selected.kind === "window") describeWindow();
+  if (selected && selected.kind === "page") describePage();
   describeParts();
   $("label").placeholder = describeDoes("", "key");
-  $("label-hint").textContent = chosen("does") === "entity" ? "Empty: the name from Home Assistant, or of the action" : "Empty: the name of where it goes";
+  offerAdjust("adjust", $("entity").value.trim(), chosen("does") === "entity" && chosen("style") === "gauge");
+  describeKnobs();
+  describeName();
   $("naming-sum").textContent = `${$("label").value || $("label").placeholder || "automatic"} · ${$("icon").value ? "chosen icon" : "automatic icon"}`;
   $("button-label").placeholder = describeDoes("button-", "button");
 
   const press = document.querySelector("input[name=press]:checked").value;
   const turned = entityHint("turn", "turn-hint");
   const kind = TURNABLE[$("turn").value.trim().split(".")[0]];
-  if (turned && kind) $("turn-hint").textContent = `${turned.name || turned.id}: turning sets the ${kind[0]}`;
-  else if (turned) $("turn-hint").textContent = "A knob can only adjust lights, media players, thermostats and covers";
-  $("step").placeholder = kind ? `Default: ${kind[1]}${kind[2]}` : "Default";
+  const colour = offerAdjust("dial-adjust", $("turn").value.trim());
+  const what = colour ? "colour temperature" : kind && kind[0];
+  if (turned && kind) $("turn-hint").textContent = `${turned.name || turned.id}: turning sets the ${what}`;
+  else if (turned) $("turn-hint").textContent = "A knob can only adjust lights, fans, numbers, media players, thermostats and covers";
+  $("step").placeholder = colour ? "Default: 100 K" : !kind ? "Default" : kind[1] ? `Default: ${kind[1]}${kind[2]}` : "Default: the entity's own";
   $("dial-label").placeholder = turned ? turned.name : "";
   $("press-other").hidden = press !== "other";
   const other = entityHint("press-entity", "press-hint");
@@ -859,6 +888,154 @@ function describe() {
   holdHint("dial-", pushed, "push");
   $("dial-hold-part").hidden = press === "none";
 }
+
+/* --- the dot of a page --- */
+
+function addDotRow(value = "") {
+  const input = document.createElement("input");
+  input.value = value;
+  input.setAttribute("list", "readables");
+  input.setAttribute("aria-label", `Entity ${$("dot-entities").children.length + 1} that lights the dot`);
+  input.placeholder = "Type a name or an id";
+  input.autocomplete = "off";
+  input.autocapitalize = "off";
+  input.spellcheck = false;
+  $("dot-entities").append(input);
+}
+
+// One field for each chosen entity, and an empty one for the next.
+function fillDot(ids) {
+  $("dot-entities").replaceChildren();
+  for (const id of [...ids, ""]) addDotRow(id);
+}
+
+function dotChosen() {
+  return [...new Set([...$("dot-entities").children].map((input) => input.value.trim()).filter(Boolean))];
+}
+
+function describePage() {
+  const mode = chosen("dot");
+  const found = deck.pages.find((one) => one.name === selected.index);
+  $("dot-part").hidden = mode !== "chosen";
+  let text = "No dot on the keys that open this page.";
+  if (mode === "chosen") {
+    const unknown = readables.size ? dotChosen().filter((id) => !readables.has(id)) : [];
+    text = unknown.length
+      ? `Home Assistant has no entity ${unknown.join(", ")}`
+      : "Lit while one of these is on. A cover counts while not closed, a number or sensor above zero. Empty a field to drop it.";
+  } else if (mode === "auto") {
+    text = "Lit while a light, switch, fan, playing media or working thermostat is on, here or in a sub-page opened from here.";
+    if (found && found.dot === true) {
+      const names = found.watched.map((id) => (readables.get(id) || {}).name || id);
+      text += names.length ? ` It counts: ${names.join(", ")}.` : " Nothing on this page counts yet.";
+    }
+  }
+  $("dot-hint").textContent = text;
+}
+
+$("dot-entities").addEventListener("input", () => {
+  const last = $("dot-entities").lastElementChild;
+  if (last.value.trim()) addDotRow();
+});
+
+// Choosing begins from what counts by itself.
+document.querySelector("input[name=dot][value=chosen]").addEventListener("change", () => {
+  const found = deck.pages.find((one) => one.name === selected.index);
+  if (found && found.dot === true && !dotChosen().length) fillDot(found.watched);
+  describePage();
+});
+
+/* --- the knobs a key takes when touched --- */
+
+const KNOBS = [0, 1, 2];
+const PARAMETERS = { brightness: "Brightness", color_temp: "Colour temperature", color: "Colour", effect: "Effect", speed: "Speed", preset: "Preset", temperature: "Temperature", mode: "Mode", fan_mode: "Fan", volume: "Volume", track: "Track, next or previous", source: "Source" };
+const TUNABLE = ["light", "fan", "climate", "media_player"];
+const ACTIVATE = {
+  first: "Off: the touch switches it on and takes the knobs. On: the first touch takes them, the second switches it off.",
+  every: "Every touch does the action and takes the knobs.",
+  turning_on: "The knobs are taken when the touch switches it on. Switching it off gives them back.",
+  only: "The touch takes the knobs without acting. Press one of them to do the action.",
+};
+// A player is not switched on by its usual action: it plays.
+const ACTIVATE_PLAYER = {
+  first: "Not playing: the touch plays and takes the knobs. Playing: the first touch takes them, the second pauses.",
+  turning_on: "The knobs are taken when the touch starts playing. Pausing gives them back.",
+};
+// Next track, volume up and the like: they neither start nor pause anything.
+const ACTIVATE_COMMAND = {
+  first: "Not playing: the touch does the action and takes the knobs. Playing: the first touch takes them, the second does the action.",
+  turning_on: "This action never starts the player, so the knobs would not be taken: choose another.",
+};
+
+function fillKnobs(binding) {
+  for (const number of KNOBS) {
+    const select = $(`knob-${number}`);
+    select.dataset.signature = "";
+    select.dataset.wanted = (binding.knobs && binding.knobs[number]) || "";
+    select.replaceChildren();
+  }
+  $("activate").value = binding.activate || "first";
+}
+
+// Offered for lamps, fans, thermostats and players that have something to adjust, and kept where
+// the file says so.
+function describeKnobs() {
+  const id = $("entity").value.trim();
+  const entity = entities.get(id);
+  const kind = id.split(".")[0];
+  const written = opened && opened.entity.split(".")[0] === kind;
+  const wanted = KNOBS.map((number) => $(`knob-${number}`).dataset.wanted || "");
+  let offered = TUNABLE.includes(kind) ? (entity && entity.knobs) || [] : [];
+  if (written) offered = [...new Set([...offered, ...Object.values(opened.knobs || {})])];
+  $("knobs-part").hidden = chosen("does") !== "entity" || !offered.length;
+  for (const number of KNOBS) {
+    const select = $(`knob-${number}`);
+    const signature = offered.join();
+    if (select.dataset.signature !== signature) {
+      select.dataset.signature = signature;
+      choices(select.id, [["", "As on the page"], ...offered.map((one) => [one, PARAMETERS[one] || one])], wanted[number]);
+    }
+  }
+  const taken = KNOBS.map((number) => $(`knob-${number}`).value).filter(Boolean);
+  $("knobs-sum").textContent = taken.map((one) => PARAMETERS[one] || one).join(", ") || "none";
+  $("activate-part").hidden = !taken.length;
+  $("activate").disabled = held("");
+  const words = kind !== "media_player" ? {} : $("service").value ? ACTIVATE_COMMAND : ACTIVATE_PLAYER;
+  $("activate-hint").textContent = held("")
+    ? "Hold 1 s is chosen: a touch only takes the knobs, holding does the action."
+    : words[$("activate").value] || ACTIVATE[$("activate").value];
+  $("mode-hint").hidden = !taken.includes("mode");
+  $("mode-hint").textContent = `A mode that switches the thermostat on waits until its knob is ${held("") ? "held 1 s" : "pressed"}.`;
+}
+
+// A parameter is on one knob: choosing it again moves it.
+for (const number of KNOBS) {
+  $(`knob-${number}`).addEventListener("input", () => {
+    const select = $(`knob-${number}`);
+    select.dataset.wanted = select.value;
+    for (const other of KNOBS) {
+      const one = $(`knob-${other}`);
+      if (other !== number && select.value && one.value === select.value) one.value = one.dataset.wanted = "";
+    }
+  });
+}
+
+function readKnobs() {
+  if ($("knobs-part").hidden) return { knobs: null, activate: null };
+  const knobs = Object.fromEntries(KNOBS.map((number) => [number, $(`knob-${number}`).value]).filter(([, value]) => value));
+  return { knobs, activate: Object.keys(knobs).length ? $("activate").value : null };
+}
+
+// Offered for lamps that have a colour temperature; says whether it is the one chosen.
+function offerAdjust(id, typed, wanted = true) {
+  const entity = entities.get(typed);
+  // A lamp Home Assistant does not list now keeps what was chosen for it.
+  const may = entity ? entity.colorTemp : typed.startsWith("light.") && $(id).value;
+  $(`${id}-part`).hidden = !(wanted && may);
+  return chosenAdjust(id) === "color_temp";
+}
+
+const chosenAdjust = (id) => ($(`${id}-part`).hidden ? "" : $(id).value);
 
 function readDoes(prefix) {
   const mode = chosen(`${prefix}does`);
@@ -878,6 +1055,8 @@ const READ = {
       label: $("label").value,
       icon: iconValue("icon"),
       style: does.page_to === undefined ? chosen("style") : "",
+      adjust: does.page_to === undefined ? chosenAdjust("adjust") : "",
+      ...(does.page_to === undefined ? readKnobs() : {}),
       hide: partRows().filter((row) => !row.querySelector("input").checked).map((row) => row.dataset.part),
       order: partRows().map((row) => row.dataset.part),
     };
@@ -887,6 +1066,7 @@ const READ = {
     return {
       turn: $("turn").value.trim(),
       step: $("step").value === "" ? null : Number($("step").value),
+      adjust: chosenAdjust("dial-adjust"),
       press,
       pressEntity: press === "other" ? $("press-entity").value.trim() : "",
       label: $("dial-label").value,
@@ -918,7 +1098,13 @@ const READ = {
     };
   },
   page() {
-    return { title: $("page-title").value, sub: selected.index !== HOME && chosen("kind") === "sub" };
+    const mode = chosen("dot");
+    return {
+      title: $("page-title").value,
+      sub: selected.index !== HOME && chosen("kind") === "sub",
+      icon: $("page-icon").value.trim(),
+      dot: mode === "chosen" ? dotChosen() : mode === "auto",
+    };
   },
 };
 
@@ -962,17 +1148,28 @@ function show(id, picture) {
 async function drawn(url, body) {
   const reply = await fetch(url, { method: "POST", headers: { "X-DeckHA": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) })
     .catch(() => { throw new Refused(0, { error: "DeckHA does not answer. Is it running?" }); });
-  if (reply.ok) return { picture: await reply.blob(), level: reply.headers.get("X-Level") };
+  if (reply.ok) return { picture: await reply.blob(), level: reply.headers.get("X-Level"), cut: reply.headers.get("X-Name") === "cut" };
   if (reply.status === 401) showPairing();
   throw new Refused(reply.status, await reply.json().catch(() => ({})));
 }
 
 function levelHint(level, wanted) {
   const entity = entities.get($("entity").value.trim());
+  const number = entity && ["number", "input_number"].includes(entity.domain);
+  if (number && !$("service").value) return "A number is always drawn as a level.";
   const name = (entity && entity.name) || "This";
   if (level === "never") return `${name} has no level to show here.${wanted ? " The key stays as Icon." : ""}`;
   if (level === "later") return `No level right now (off or not reported): the key looks like Icon until there is one.`;
-  return "Level draws the value with a bar: brightness, volume, temperature or position.";
+  return "Level draws the value with a bar: brightness, speed, volume, temperature or position.";
+}
+
+// What the Name field means, or that the key cannot show all of the name.
+function describeName(cut = nameCut) {
+  if (cut && !nameCut) $("naming").open = true;
+  nameCut = cut;
+  const usual = chosen("does") === "entity" ? "Empty: the name from Home Assistant, or of the action" : "Empty: the name of where it goes";
+  $("label-hint").textContent = cut ? "The name is cut on the key: type a shorter label here" : usual;
+  $("label-hint").classList.toggle("bad", cut);
 }
 
 function preview(delay = 350) {
@@ -985,6 +1182,7 @@ function preview(delay = 350) {
     if (body.icon && !knownIcons.has(body.icon)) body.icon = "";
     if (!body.entity && !body.page_to) {
       for (const id of ["preview", "thumb-tile", "thumb-gauge", "held-preview"]) show(id, null);
+      describeName(false);
       document.querySelector("input[name=style][value=gauge]").disabled = false;
       $("style-hint").textContent = "";
       return;
@@ -995,12 +1193,16 @@ function preview(delay = 350) {
     try {
       if (body.page_to) {
         const face = await ask({});
-        if (still()) show("preview", face.picture);
+        if (still()) {
+          show("preview", face.picture);
+          describeName(face.cut);
+        }
       } else {
         const [tile, gauge, waiting] = await Promise.all([ask({ style: "" }), ask({ style: "gauge" }), body.hold ? ask({ held: true }) : null]);
         if (!still()) return;
         const wanted = body.style === "gauge";
         show("preview", (wanted ? gauge : tile).picture);
+        describeName((wanted ? gauge : tile).cut);
         show("thumb-tile", tile.picture);
         show("thumb-gauge", gauge.picture);
         show("held-preview", waiting && waiting.picture);
@@ -1080,6 +1282,8 @@ suggestHold("press-entity", "dial-");
 suggestHold("turn", "dial-", () => document.querySelector("input[name=press]:checked").value === "same");
 
 $("player").addEventListener("input", () => { $("player").dataset.wanted = $("player").value; });
+// A step written for brightness means something else in kelvin, and the other way round.
+$("dial-adjust").addEventListener("input", () => { $("step").value = ""; });
 
 
 for (const id of ["key-form", "dial-form", "button-form", "window-form", "page-form", "behaviour-form", "connection-form"]) {
@@ -1090,7 +1294,7 @@ for (const id of ["key-form", "dial-form", "button-form", "window-form", "page-f
   });
 }
 
-for (const id of ["icon", "dial-icon"]) {
+for (const id of ["icon", "dial-icon", "page-icon"]) {
   $(id).addEventListener("input", () => {
     clearTimeout(iconTimer);
     iconTimer = setTimeout(() => searchIcons(id), 300);
@@ -1123,7 +1327,7 @@ async function searchIcons(id) {
 /* --- saving --- */
 
 function lockButtons() {
-  for (const button of document.querySelectorAll("#inspector .save, #inspector .remove, #pages .add, #pages .page-more, #page-menu button, #undo")) {
+  for (const button of document.querySelectorAll("#inspector .save, #inspector .remove, #pages .add, #pages .page-more, #page-menu button, #undo, #restore-pick")) {
     button.disabled = writing || !deck || !deck.version;
   }
   if (deck) drawArrange();
@@ -1207,7 +1411,7 @@ $("page-form").addEventListener("submit", async (event) => {
     await write(() => call("PUT", `/api/pages/${name}`, { version, ...READ.page() }), "Saved.");
     return;
   }
-  const body = { version, title: $("page-title").value, sub: chosen("kind") === "sub" };
+  const body = { version, ...READ.page() };
   const added = await write(async () => { page = (await call("POST", "/api/pages", body)).name; }, "");
   if (added) {
     closeInspector();
@@ -1476,6 +1680,73 @@ function stopMoving() {
 }
 
 $("moving").querySelector("button").addEventListener("click", stopMoving);
+
+/* --- backup and diagnostics --- */
+
+let restoring = null; // the file looked at, waiting for a yes
+
+function forgetRestore() {
+  restoring = null;
+  $("restore-ask").hidden = true;
+  $("restore-file").value = "";
+}
+
+async function download(url, section) {
+  say("", false, section);
+  try {
+    const reply = await ask("GET", url);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await reply.blob());
+    link.download = /filename="([^"]+)"/.exec(reply.headers.get("Content-Disposition"))[1];
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    say(`Downloaded ${link.download}`, true, section);
+  } catch (error) {
+    say(error.message, false, section);
+  }
+}
+
+const counted = (number, word) => `${number} ${word}${number === 1 ? "" : "s"}`;
+
+$("backup-get").addEventListener("click", () => download("/api/backup", $("backup")));
+$("diagnostics-get").addEventListener("click", () => download("/api/diagnostics", $("diagnostics")));
+$("restore-pick").addEventListener("click", () => {
+  forgetRestore(); // the same file can be chosen again
+  $("restore-file").click();
+});
+$("restore-cancel").addEventListener("click", () => {
+  forgetRestore();
+  $("restore-pick").focus();
+});
+$("restore-file").addEventListener("change", async () => {
+  const file = $("restore-file").files[0];
+  if (!file) return;
+  say("", false, $("backup"));
+  try {
+    const found = await (await ask("POST", "/api/restore/check", file)).json();
+    restoring = file;
+    $("restore-name").textContent = file.name;
+    const holds = [counted(found.pages, "page"), counted(found.keys, "key"), counted(found.knobs, "knob")].join(" · ");
+    const missing = found.missing.length ? `. Pictures not here, copy them next to keys.yaml: ${found.missing.join(", ")}` : "";
+    $("restore-found").textContent = holds + missing;
+    $("restore-ask").hidden = false;
+    $("restore-go").focus();
+  } catch (error) {
+    forgetRestore();
+    say(error.message, false, $("backup"));
+  }
+});
+$("restore-go").addEventListener("click", () => {
+  if (!restoring || !mayLeave()) return;
+  const file = restoring;
+  const url = `/api/restore?version=${encodeURIComponent(deck.version)}`;
+  arrange(() => call("POST", url, file), () => {
+    half.clear();
+    forgetRestore();
+    select({ kind: "settings" }, true);
+    tell("Restored. The deck is updated.", false, deck.version);
+  });
+});
 
 $("undo").addEventListener("click", () => {
   if (!undoable || !mayLeave()) return;

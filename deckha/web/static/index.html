@@ -33,7 +33,7 @@
     <p id="banner" class="banner" role="alert" hidden></p>
     <nav id="pages" class="pages" aria-label="Pages"></nav>
     <div id="page-menu" class="menu" hidden>
-      <button type="button" id="page-edit">Rename or remove…</button>
+      <button type="button" id="page-edit">Page settings…</button>
       <button type="button" id="page-left">Move left</button>
       <button type="button" id="page-right">Move right</button>
       <button type="button" id="page-duplicate">Duplicate</button>
@@ -114,7 +114,32 @@
             <label><input type="radio" name="style" value="gauge"><span><img id="thumb-gauge" alt="">Level</span></label>
           </div>
           <small id="style-hint"></small>
+          <div id="adjust-part" hidden>
+            <label for="adjust">The level shows</label>
+            <select id="adjust"><option value="">Brightness</option><option value="color_temp">Colour temperature</option></select>
+          </div>
         </fieldset>
+
+        <details id="knobs-part">
+          <summary>Knobs after a touch<span id="knobs-sum"></span></summary>
+          <label for="knob-0">Knob 1</label>
+          <select id="knob-0"></select>
+          <label for="knob-1">Knob 2</label>
+          <select id="knob-1"></select>
+          <label for="knob-2">Knob 3</label>
+          <select id="knob-2"></select>
+          <small id="mode-hint" hidden></small>
+          <div id="activate-part">
+            <label for="activate">A touch of the key</label>
+            <select id="activate">
+              <option value="first">Switches on, or takes the knobs first</option>
+              <option value="every">Acts and takes the knobs, every time</option>
+              <option value="turning_on">Takes the knobs only when switching on</option>
+              <option value="only">Only takes the knobs</option>
+            </select>
+            <small id="activate-hint"></small>
+          </div>
+        </details>
       </div>
 
       <details id="naming">
@@ -162,9 +187,14 @@
     <form id="dial-form" hidden>
       <p id="dial-own" class="intro"></p>
       <label for="turn">Turning adjusts</label>
-      <input id="turn" list="turnables" placeholder="A light, player, thermostat or cover" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input id="turn" list="turnables" placeholder="A light, fan, number, player, thermostat or cover" autocomplete="off" autocapitalize="off" spellcheck="false">
       <datalist id="turnables"></datalist>
       <small id="turn-hint"></small>
+
+      <div id="dial-adjust-part" hidden>
+        <label for="dial-adjust">What turning changes</label>
+        <select id="dial-adjust"><option value="">Brightness</option><option value="color_temp">Colour temperature</option></select>
+      </div>
 
       <label for="step">Step for each notch</label>
       <input id="step" type="number" min="0.1" max="1000" step="any" inputmode="decimal">
@@ -370,6 +400,22 @@
         <small>Next and previous go round the pages. A sub-page is opened by a key, and its first key goes back.</small>
       </fieldset>
 
+      <label for="page-icon">Icon</label>
+      <input id="page-icon" placeholder="Default. Type to search, e.g. lamp" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div id="page-icons" class="icons"></div>
+      <small>On the keys that open this page. A key with its own icon keeps it.</small>
+
+      <fieldset>
+        <legend>Dot on the keys that open it</legend>
+        <div class="seg">
+          <label><input type="radio" name="dot" value="auto" checked><span>Automatic</span></label>
+          <label><input type="radio" name="dot" value="chosen"><span>Chosen</span></label>
+          <label><input type="radio" name="dot" value="off"><span>Off</span></label>
+        </div>
+        <div id="dot-part" hidden><div id="dot-entities"></div></div>
+        <small id="dot-hint"></small>
+      </fieldset>
+
       <p class="message" role="alert"></p>
       <div class="actions">
         <button type="button" class="ghost remove">Remove page</button>
@@ -421,8 +467,12 @@
           <button type="button" class="ghost wide" id="add-rule">+ Add a rule</button>
           <small>While an entity is in a state, the deck shows a page, then goes back. The first rule that holds wins. A page waits until the deck has not been touched for 10 seconds.</small>
         </fieldset>
+        <h3>Knobs of a key</h3>
+        <label for="knob-seconds">Back to the page's knobs after</label>
+        <input id="knob-seconds" type="number" min="3" max="600" step="any" inputmode="decimal" placeholder="10">
+        <small>Seconds without a touch, after a key has taken the knobs.</small>
         <p class="message" role="alert"></p>
-        <button class="primary wide save">Save rest and pages</button>
+        <button class="primary wide save">Save rest, pages and knobs</button>
       </form>
 
       <form id="connection-form" novalidate>
@@ -440,6 +490,40 @@
         <h3>From automations</h3>
         <p id="orders-state" role="status"></p>
         <small>Automations can show a notice or a page, point out a key, and wake or rest the screen. They send the event <code>deckha_command</code>; the documentation has examples.</small>
+      </section>
+
+      <section id="backup">
+        <h3>Backup</h3>
+        <small>A copy of your pages, keys and knobs. The Home Assistant address and token are never in it.</small>
+        <div class="two">
+          <button type="button" class="ghost" id="backup-get">Download backup</button>
+          <button type="button" class="ghost" id="restore-pick">Restore from a file…</button>
+        </div>
+        <input type="file" id="restore-file" accept=".yaml,.yml" hidden>
+        <div id="restore-ask" role="group" aria-labelledby="restore-name" hidden>
+          <strong id="restore-name"></strong>
+          <small id="restore-found"></small>
+          <small>Replaces the current setup. The connection to Home Assistant stays as it is. Undo brings it back.</small>
+          <div class="two">
+            <button type="button" class="primary save" id="restore-go">Restore</button>
+            <button type="button" class="ghost" id="restore-cancel">Cancel</button>
+          </div>
+        </div>
+        <p class="message" role="alert"></p>
+      </section>
+
+      <section id="diagnostics">
+        <h3>Diagnostics</h3>
+        <small>A text file to attach to a problem report: versions, deck, Home Assistant, power supply, setup and recent log. No token and no address; names are replaced. Read it before sharing it.</small>
+        <button type="button" class="ghost wide" id="diagnostics-get">Download diagnostics</button>
+        <p class="message" role="alert"></p>
+      </section>
+
+      <section id="about">
+        <h3>Help and feedback</h3>
+        <small>DeckHA is open source on GitHub. If something is not working, or you have an idea, open an issue and attach the diagnostics file.</small>
+        <a href="https://github.com/adrianoamalfi/deckha/issues/new/choose" target="_blank" rel="noopener noreferrer">Open an issue ↗</a>
+        <a href="https://github.com/adrianoamalfi/deckha" target="_blank" rel="noopener noreferrer">DeckHA on GitHub ↗</a>
       </section>
     </div>
   </aside>

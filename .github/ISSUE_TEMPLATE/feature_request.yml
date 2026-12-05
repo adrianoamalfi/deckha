@@ -1,0 +1,11 @@
+name: An idea or a request
+description: Something you would like DeckHA to do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do with the deck?
+      description: Describe the moment at home when you would use it.
+    validations:
+      required: true

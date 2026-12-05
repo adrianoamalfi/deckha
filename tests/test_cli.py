@@ -25,7 +25,7 @@ def run(monkeypatch, *args: str) -> int:
 
 def test_version(monkeypatch, capsys):
     assert run(monkeypatch, "--version") == 0
-    assert "deckha 0.1.0" in capsys.readouterr().out
+    assert "deckha 0.2.0" in capsys.readouterr().out
 
 
 def test_missing_config_exits_1(monkeypatch, capsys, tmp_path):

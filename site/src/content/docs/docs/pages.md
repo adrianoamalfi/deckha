@@ -41,4 +41,34 @@ pages:
   for some of them.
 - A key that opens a sub-page has a small `›` in its corner.
 - Keys pressed while a new page is still being drawn are ignored.
-- `pages.home` can only give the first page a `title` and a `window`.
+- `pages.home` can only give the first page a `title`, an `icon`, a `dot` and a `window`.
+
+## Icon and dot
+
+<div class="pictures">
+<figure><img class="screen" src="/deckha/deck/page-dot.png" alt="The Lamps page key with an amber dot in its top left corner" width="140" height="140" loading="lazy" /><figcaption>Something is on in there.</figcaption></figure>
+</div>
+
+A key that opens a page can show the page's own icon, and an amber dot in its top left corner while
+something is on in there. Both are settings of the page, also found in the web editor under
+**Page settings…**:
+
+```yaml
+pages:
+  media:
+    sub: true
+    icon: "mdi:music"                      # on the keys that open the page
+    dot: ["light.sofa", "cover.living"]    # what lights the dot
+```
+
+- `icon` takes a Material Design icon, `mdi:<name>`. A key with its own `icon` keeps it.
+- Without `dot` it is automatic: it counts the lights, switches, `input_boolean`s, fans, media
+  players and thermostats on the keys of the page, and what counts for the sub-pages opened from
+  there.
+- A media player counts while it plays. A thermostat counts while Home Assistant says it is heating
+  or cooling (drying included); if it does not say what it is doing, while its mode is not `off`.
+- A list counts only those entities, of any kind: a cover while it is not closed, a number or sensor
+  above zero, anything else while it is on.
+- `dot: false` switches it off.
+- There is no dot while Home Assistant cannot be reached, nor for an entity that is unavailable or
+  missing.

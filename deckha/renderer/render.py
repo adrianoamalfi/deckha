@@ -6,6 +6,7 @@ background and differs in icon and word, so nothing relies on colour alone.
 
 from __future__ import annotations
 
+import colorsys
 import io
 import logging
 from functools import cache, lru_cache
@@ -47,6 +48,8 @@ class KeyRenderer:
         order: tuple[str, ...] = (),
         guarded: bool = False,
         marked: bool = False,
+        dot: bool = False,
+        selected: bool = False,
     ) -> bytes:
         colour, label_colour, frame = tokens.COLOURS[view]
         background = tokens.ON if view == "on" else tokens.BG
@@ -71,9 +74,13 @@ class KeyRenderer:
                 else:
                     for text, row in zip(lines, _rows(y, len(lines)), strict=False):
                         _line(draw, text, (_CENTRE, row), label_colour, size, size, _SEMIBOLD)
+            below = next(iter(places), "") == "label"  # the marks leave the top to it
             if opens:
-                first = next(iter(places), "")
-                self._chevron(draw, 168 if first == "label" else 28)
+                self._chevron(draw, 168 if below else 28)
+            if dot:
+                self._dot(image, below)
+            if selected:
+                self._selection(draw, view == "on")
             if guarded:
                 self._hold_mark(draw, view == "on")
             if marked:
@@ -91,12 +98,25 @@ class KeyRenderer:
             _line(draw, text, (_CENTRE, y), label_colour, size, size, _SEMIBOLD)
         if opens:
             self._chevron(draw, 28)
+        if dot:
+            self._dot(image, below=False)
+        if selected:
+            self._selection(draw, view == "on")
         if guarded:
             self._hold_mark(draw, view == "on")
         if marked:
             self._mark(draw, guarded)
 
         return _png(image)
+
+    def _selection(self, draw, filled: bool) -> None:
+        """The frame of the key that has the knobs; lined inside where the key is bright."""
+        edge, width = tokens.KEY_SIZE - 3, tokens.SELECTED_WIDTH
+        draw.rounded_rectangle((2, 2, edge, edge), 18, outline=tokens.SELECTED, width=width)
+        if filled:
+            inner = 2 + width
+            box = (inner, inner, edge - width, edge - width)
+            draw.rounded_rectangle(box, 12, outline=tokens.INK, width=2)
 
     def _mark(self, draw, guarded: bool) -> None:
         """Corner brackets on a key Home Assistant calls attention to: told by shape too."""
@@ -118,6 +138,17 @@ class KeyRenderer:
             ((size - side, 0), (size, 0), (size, side)),
             fill=tokens.INK if filled else tokens.PENDING,
         )
+
+    def _dot(self, image: Image.Image, below: bool) -> None:
+        """Something is on behind this key: told by its being there, not by its colour."""
+        scale = 4  # drawn larger and reduced, to be round
+        side = 2 * tokens.DOT_RADIUS
+        mask = Image.new("L", (side * scale, side * scale))
+        ImageDraw.Draw(mask).ellipse((0, 0, side * scale - 1, side * scale - 1), fill=255)
+        mask = mask.resize((side, side), Image.LANCZOS)
+        left = tokens.DOT_INSET - tokens.DOT_RADIUS
+        centre_y = tokens.KEY_SIZE - tokens.DOT_INSET if below else tokens.DOT_INSET
+        image.paste(tokens.ON, (left, centre_y - tokens.DOT_RADIUS), mask)
 
     def _chevron(self, draw, y: int) -> None:
         """The mark of a key that opens a sub-page."""
@@ -173,6 +204,7 @@ class KeyRenderer:
         order: tuple[str, ...] = (),
         guarded: bool = False,
         marked: bool = False,
+        selected: bool = False,
     ) -> bytes:
         """A key that shows a level: brightness, volume, temperature, position."""
         size = tokens.KEY_SIZE
@@ -245,6 +277,8 @@ class KeyRenderer:
             self._hold_mark(draw, False)
         if marked:
             self._mark(draw, guarded)
+        if selected:
+            self._selection(draw, False)
         return _png(image)
 
     def render_blank(self) -> bytes:
@@ -345,6 +379,85 @@ class KeyRenderer:
             end = 20 + max(28, round((width - 40) * fraction))
             draw.rounded_rectangle((20, 146, end, 174), 14, fill=colour)
         return _png(image)
+
+    def render_knobs(
+        self,
+        title: str,
+        domain: str,
+        columns: tuple,
+        icon: str | None = None,
+        status: str = "",
+        active: bool = False,
+        note: str = "",
+    ) -> bytes:
+        """The wide window while a key has the knobs: one column for each of them."""
+        width, height = WIDE_SIZE
+        image = Image.new("RGB", WIDE_SIZE, tokens.BG)
+        draw = ImageDraw.Draw(image)
+        name = icons.choose(domain, "on" if active else "off", icon, None)
+        left = tokens.MARGIN + 8
+        if name and icons.exists(name):
+            draw.text(
+                (left, 26), icons.glyph(name), fill=tokens.ON if active else tokens.DIM,
+                font=_icon_font(tokens.KNOBS_ICON_SIZE), anchor="lm",
+            )  # fmt: skip
+            left += tokens.KNOBS_ICON_SIZE + 10
+        room = width - left - tokens.MARGIN
+        suffix = f" · {note}" if note else ""
+        if suffix:  # its room is kept: it is the name that gets shortened
+            room -= round(_text_font(tokens.KNOBS_TITLE_SIZE, _SEMIBOLD).getlength(suffix))
+        text, size = _fitted(
+            " ".join(title.split()), tokens.KNOBS_TITLE_SIZE, tokens.LABEL_MIN_SIZE, _SEMIBOLD, room
+        )
+        font = _text_font(size, _SEMIBOLD)
+        draw.text((left, 26), text + suffix, fill=tokens.TEXT, font=font, anchor="lm")
+        if status:
+            colour = tokens.ERROR if status == "missing" else tokens.DIM
+            _line(draw, tokens.word(domain, status), (width // 2, 120), colour,
+                  tokens.PANEL_VALUE_SIZE, tokens.PANEL_VALUE_MIN_SIZE, _BOLD)  # fmt: skip
+            return _png(image)
+        step = (width - 12) // max(1, len(columns))
+        for index, column in enumerate(columns):
+            self._knob_column(draw, 8 + index * step, step - 6, column, active)
+        return _png(image)
+
+    def _knob_column(self, draw, x: int, width: int, column, active: bool) -> None:
+        centre, room = x + width // 2, width - 12
+        box = (x, 52, x + width, 189)
+        frame = {"pending": tokens.PENDING, "error": tokens.ERROR}.get(column.status)
+        if column.turning or frame:
+            fill = tokens.KNOBS_TURNING if column.turning else None
+            outline = frame or tokens.TEXT
+            draw.rounded_rectangle(box, 14, fill=fill, outline=outline, width=4)
+        if not column.mine:  # the page's: only what it is
+            _line(draw, column.name, (centre, 120), tokens.DIM, tokens.KNOBS_NAME_SIZE,
+                  18, _SEMIBOLD, room)  # fmt: skip
+            return
+        bright = column.turning
+        _line(draw, column.name, (centre, 76), tokens.TEXT if bright else tokens.DIM,
+              tokens.KNOBS_NAME_SIZE, 18, _SEMIBOLD, room)  # fmt: skip
+        low, high = x + 14, x + width - 14
+        if column.hue is not None and column.status != "error":  # an error is a word
+            draw.rounded_rectangle((centre - 32, 98, centre + 32, 138), 10, fill=_hue(column.hue))
+            for at in range(low, high):
+                draw.line((at, 157, at, 171), fill=_hue(360 * (at - low) / (high - low)))
+            mark = low + round((high - low) * column.hue / 360)
+            draw.rectangle((mark - 5, 151, mark + 5, 177), outline=tokens.TEXT, width=3)
+            return
+        word = {"error": "ERROR"}.get(column.status, column.value)
+        colour = tokens.TEXT if bright else tokens.DIM
+        if column.status == "error":
+            colour = tokens.ERROR
+        _line(draw, word, (centre, 118), colour, tokens.KNOBS_VALUE_SIZE,
+              tokens.KNOBS_VALUE_MIN_SIZE, _BOLD, room)  # fmt: skip
+        if column.ask and column.status != "error":  # in place of the bar
+            _line(draw, column.ask, (centre, 164), tokens.PENDING, tokens.KNOBS_NAME_SIZE,
+                  18, _BOLD, room)  # fmt: skip
+        elif column.fraction is not None:
+            draw.rounded_rectangle((low, 156, high, 172), 8, fill=tokens.TRACK)
+            end = low + max(16, round((high - low) * column.fraction))
+            lit = tokens.ON if bright and active else tokens.DIM
+            draw.rounded_rectangle((low, 156, end, 172), 8, fill=lit)
 
     def render_playing(
         self,
@@ -596,6 +709,14 @@ def _clock(seconds: int) -> str:
     return f"{minutes // 60}:{minutes % 60:02}:{seconds:02}"
 
 
+def label_is_cut(text: str, gauge: bool = False) -> bool:
+    """Whether a key drops part of this name."""
+    room = tokens.KEY_SIZE - 32 if gauge else _TEXT_WIDTH
+    size = tokens.GAUGE_LABEL_SIZE if gauge else tokens.LABEL_SIZE
+    lines, _ = label_lines(text, room, size, tokens.LABEL_MIN_SIZE)
+    return " ".join(lines).count("…") > text.count("…")
+
+
 def label_lines(text: str, width: int, size: int, smallest: int) -> tuple[list[str], int]:
     """A name as one line if it fits, else as two; and the font size to draw it with."""
     lines, points = _label_lines(text, width, size, smallest)
@@ -655,6 +776,10 @@ def _fitted(text: str, size: int, smallest: int, weight: int, width: int) -> tup
         size -= 1
         font = _text_font(size, weight)
     return _shortened(text, font, width), size
+
+
+def _hue(degrees: float) -> tuple[int, int, int]:
+    return tuple(round(part * 255) for part in colorsys.hsv_to_rgb(degrees / 360 % 1, 1, 1))
 
 
 def _png(image: Image.Image) -> bytes:

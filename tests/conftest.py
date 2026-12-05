@@ -33,6 +33,7 @@ class FakeHA:
         self.picture_requests: list[str] = []
         self.subscribed = asyncio.Event()
         self.fail_services = False
+        self.refusal: tuple[int, str] | None = None  # (status, message) of a refused service
         self.apply_services = True
         self.hold_services: asyncio.Event | None = None
         self.run_state: str | None = "RUNNING"  # None: /api/config answers 404
@@ -102,6 +103,9 @@ class FakeHA:
         self.calls.append((domain, service, body))
         if self.hold_services:
             await self.hold_services.wait()
+        if self.refusal:
+            status, message = self.refusal
+            return web.json_response({"message": message}, status=status)
         if self.fail_services:
             return web.Response(status=500)
         state = self.states.get(body["entity_id"])
@@ -111,17 +115,40 @@ class FakeHA:
 
     async def _apply(self, state: dict, service: str, body: dict) -> None:
         attributes = state["attributes"]
-        if service == "toggle":
+        if service == "toggle" and state["entity_id"].startswith("climate."):
+            state["state"] = "heat" if state["state"] == "off" else "off"
+        elif service == "toggle":
             state["state"] = "off" if state["state"] == "on" else "on"
         elif service == "turn_on":
             state["state"] = "on"
             if "brightness_pct" in body:
                 attributes["brightness"] = round(body["brightness_pct"] * 255 / 100)
+            if "hs_color" in body:
+                attributes.update(
+                    hs_color=body["hs_color"], color_mode="hs", color_temp_kelvin=None
+                )
+            if "color_temp_kelvin" in body:
+                kelvin = body["color_temp_kelvin"]
+                attributes.update(color_temp_kelvin=kelvin, color_mode="color_temp")
+            if "effect" in body:
+                attributes["effect"] = body["effect"]
+        elif service == "set_percentage":
+            attributes["percentage"] = body["percentage"]
+        elif service == "set_preset_mode":
+            attributes["preset_mode"] = body["preset_mode"]
         elif service == "turn_off":
             state["state"] = "off"
             attributes.pop("brightness", None)
         elif service == "volume_set":
             attributes["volume_level"] = body["volume_level"]
+        elif service == "set_temperature":
+            attributes["temperature"] = body["temperature"]
+        elif service == "set_hvac_mode":
+            state["state"] = body["hvac_mode"]
+        elif service == "set_fan_mode":
+            attributes["fan_mode"] = body["fan_mode"]
+        elif service == "select_source":
+            attributes["source"] = body["source"]
         else:
             return
         await self.push(state)

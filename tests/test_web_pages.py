@@ -68,6 +68,9 @@ async def test_a_media_sub_page_is_made_and_filled(site):
             "named": "Media",
             "sub": True,
             "openedFrom": ["Home"],
+            "icon": "",
+            "dot": True,
+            "watched": ["media_player.room"],
         }
         back, second = shown["keys"][0], shown["keys"][1]
         assert (back["fixed"], back["binding"]["page"]) == (True, "back")

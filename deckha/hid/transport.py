@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 class DeckTransport(Protocol):
     connected: bool
+    reports: int  # received since the start
 
     def open(self) -> dict: ...
 

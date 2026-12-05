@@ -10,6 +10,8 @@ home_assistant:
 
 brightness: 80
 
+# knob_seconds: 10    # how long a key with knobs keeps them without a touch
+
 # hold: true next to tap (or on a dial) asks for a one second long press. Unlocking, alarms and
 # openings are refused without it.
 
@@ -24,6 +26,10 @@ keys:
       service: "toggle"
     icon: "mdi:sofa"
     show_state: true
+    # Touching it can also hand the knobs its own parameters (lights, fans, thermostats, players):
+    # knobs: {0: brightness, 1: color_temp}   # also color, effect; fans: speed, preset
+    #   climate: temperature, mode, fan_mode, preset; media players: volume, track, source
+    # activate: first                         # or every, turning_on, only
 
   0_1:
     label: "Cinema"

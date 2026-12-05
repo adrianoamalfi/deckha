@@ -36,6 +36,17 @@ PARTS_BIG_SIZE = 44  # the state word when there is no icon
 GAUGE_PARTS_BOTTOM = 160  # above the bar
 GAUGE_PARTS_ICON_MAX = 80
 
+SELECTED = (255, 255, 255)  # the frame of the key that has the knobs
+SELECTED_WIDTH = 7  # with the line inside it, clear of the longest label
+
+# Wide window while a key has the knobs: its name, then a column for each knob
+KNOBS_TITLE_SIZE = 28
+KNOBS_NAME_SIZE = 22
+KNOBS_VALUE_SIZE = 40
+KNOBS_VALUE_MIN_SIZE = 22
+KNOBS_ICON_SIZE = 34
+KNOBS_TURNING = (34, 40, 50)  # behind the column of the knob being turned
+
 # Wide window panel, shown while a knob is used
 PANEL_NAME_SIZE = 30
 PANEL_VALUE_SIZE = 60
@@ -44,6 +55,8 @@ PANEL_ICON_SIZE = 84
 CODE_SIZE = 72
 OPENS_SIZE = 40  # the chevron on a key that opens a sub-page
 HOLD_MARK_SIZE = 30  # the corner of a key that acts only when held
+DOT_RADIUS = 11  # something is on behind a key that opens a page
+DOT_INSET = 28  # of its centre from the corner, inside the brackets of a marked key
 NOTICE_SIZE = 38  # the address of the web editor
 NOTICE_MIN_SIZE = 24
 TRACK = (48, 54, 62)

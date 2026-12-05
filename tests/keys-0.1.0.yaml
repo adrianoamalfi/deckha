@@ -1,0 +1,118 @@
+# DeckHA configuration example
+# Copy to /etc/deckha/keys.yaml and edit
+#
+# ALPHA. Only url, token and tap.entity are required: name and icon come from
+# Home Assistant. icon: accepts mdi:<name> or an image file next to this config.
+
+home_assistant:
+  url: "http://homeassistant.local:8123"
+  token: "YOUR_LONG_LIVED_ACCESS_TOKEN"
+
+brightness: 80
+
+# hold: true next to tap (or on a dial) asks for a one second long press. Unlocking, alarms and
+# openings are refused without it.
+
+# Keys: 13 square LCD keys, rows 0 and 1 have five, row 2 has three.
+# Address as row_col (0_0 = top left, 2_2 = last square key) or 0-12.
+# The wide window (bottom right) shows the clock.
+keys:
+  0_0:
+    label: "Living room"
+    tap:
+      entity: "light.living_room"
+      service: "toggle"
+    icon: "mdi:sofa"
+    show_state: true
+
+  0_1:
+    label: "Cinema"
+    tap:
+      entity: "scene.cinema"
+      service: "turn_on"
+    icon: "mdi:movie-open-play"
+
+  0_2:
+    label: "Night"
+    tap:
+      entity: "scene.good_night"
+      service: "turn_on"
+    icon: "mdi:weather-night"
+
+  0_3:
+    label: "Blinds"
+    tap:
+      entity: "cover.living_room"
+      service: "toggle"
+    icon: "mdi:blinds"
+    show_state: true
+
+  0_4:
+    label: "Climate"
+    tap:
+      entity: "climate.living_room"
+      service: "toggle"
+    icon: "mdi:thermostat"
+    show_state: true
+
+  1_0:
+    label: "Kitchen"
+    tap:
+      entity: "light.kitchen"
+      service: "toggle"
+    show_state: true
+
+  1_1:
+    label: "Bedroom"
+    tap:
+      entity: "light.bedroom"
+      service: "toggle"
+    show_state: true
+
+  1_2:
+    label: "Bathroom"
+    tap:
+      entity: "light.bathroom"
+      service: "toggle"
+    show_state: true
+
+  1_3:
+    label: "Play/Pause"
+    tap:
+      entity: "media_player.living_room"
+      service: "media_play_pause"
+    icon: "mdi:play-pause"
+
+  1_4:
+    label: "Vacuum"
+    tap:
+      entity: "vacuum.downstairs"
+      service: "toggle"
+    show_state: true
+
+  # Instrument key: shows the level, follows the knob on the same entity, press = toggle.
+  2_2:
+    style: gauge
+    label: "Climate"
+    tap:
+      entity: "climate.living_room"
+
+# Dials: 3 pressable knobs (0-2). Turning adjusts the entity, pressing toggles it.
+# Lights: brightness. Media players: volume. Climate: temperature. Covers: position.
+# Optional: step (in %, or degrees for climate), label, icon.
+dials:
+  0:
+    entity: "light.living_room"
+  1:
+    entity: "media_player.living_room"
+    step: 2
+  2:
+    entity: "climate.living_room"
+
+# Buttons: 2 plain buttons without display (0-1)
+buttons:
+  0:
+    label: "Good night"
+    tap:
+      entity: "scene.good_night"
+      service: "turn_on"

@@ -4,6 +4,9 @@ description: Run the tests, understand the code, find the protocol references.
 ---
 
 
+The source, the [issues](https://github.com/adrianoamalfi/deckha/issues) and pull requests are on
+[GitHub](https://github.com/adrianoamalfi/deckha). For a larger change, open an issue first.
+
 ## Set up
 
 Requires Python 3.11+.

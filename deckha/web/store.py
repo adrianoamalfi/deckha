@@ -30,7 +30,10 @@ from ruamel.yaml.tag import Tag
 from deckha.bridge.config import (
     _ENTITY_ID,
     _HOURS,
+    ACTIVATE,
     HOME,
+    KNOB_SECONDS,
+    KNOB_TIMES,
     MOVES,
     PARTS,
     BridgeConfig,
@@ -41,6 +44,7 @@ from deckha.bridge.config import (
 from deckha.bridge.window import MAX_VALUES, STYLES, VIEWS
 from deckha.hid.layout import BUTTONS, DIALS, KEY_COLS, LCD_KEYS
 from deckha.renderer import icons
+from deckha.web import backup
 
 _LABEL_LIMIT = 100
 _COUNTS = {"keys": LCD_KEYS, "dials": DIALS, "buttons": BUTTONS}
@@ -67,6 +71,9 @@ class KeyForm:
     page: str = ""  # instead of an entity: show another page
     hide: list[str] | None = None  # None: leave them as they are
     order: list[str] | None = None  # None: leave it as it is
+    adjust: str | None = None  # None: leave it as it is; empty: the usual of the type
+    knobs: dict | None = None  # what each knob turns after a touch; None: leave; empty: none
+    activate: str | None = None  # what that touch does; None: leave it as it is
 
     def check(self) -> None:
         _check_text(self.label, self.icon)
@@ -103,13 +110,18 @@ class KeyForm:
             "style": self.style or None,
             "hold": self.hold,
         }
+        adjust = self.adjust
+        if adjust is None and same and current:
+            adjust = current.adjust
+        if adjust and self.style and self.entity.startswith("light."):
+            data["adjust"] = adjust
         if current and current.show_state is not None:
             data["show_state"] = current.show_state
         return data | self._parts(current)
 
     def apply(self, binding: CommentedMap) -> None:
         if self.page:
-            for name in ("tap", "style", "show_state", "hold"):
+            for name in ("tap", "style", "adjust", "show_state", "hold", "knobs", "activate"):
                 binding.pop(name, None)
             if binding.get("page") != self.page:
                 binding["page"] = Quoted(self.page)
@@ -118,7 +130,9 @@ class KeyForm:
             self._apply_parts(binding)
             return
         binding.pop("page", None)
+        before = str((binding.get("tap") or {}).get("entity", ""))
         _set_action(binding, "tap", self.entity)
+        self._apply_knobs(binding, before.split(".")[0] == self.entity.split(".")[0])
         if self.service is not None:
             _set_service(binding["tap"], self.service)
         _set_text(binding, "label", self.label)
@@ -128,8 +142,28 @@ class KeyForm:
                 binding["style"] = self.style
         else:
             binding.pop("style", None)
+        usable = self.style and self.entity.startswith("light.")
+        _set_text(binding, "adjust", self.adjust if usable else "")
         _set_hold(binding, self.hold)
         self._apply_parts(binding)
+
+    def _apply_knobs(self, binding: CommentedMap, same_kind: bool) -> None:
+        if not self.knobs:
+            # What a knob turns means nothing for another kind of entity.
+            if self.knobs is not None or not same_kind:
+                binding.pop("knobs", None)
+                binding.pop("activate", None)
+            return
+        wanted = {int(index): param for index, param in self.knobs.items()}
+        current = {int(index): param for index, param in (binding.get("knobs") or {}).items()}
+        if current != wanted:
+            written = CommentedMap(sorted(wanted.items()))
+            written.fa.set_flow_style()
+            binding["knobs"] = written
+        # The usual touch is not written, unless the file already says it.
+        if self.activate and (self.activate != ACTIVATE[0] or "activate" in binding):
+            if binding.get("activate") != self.activate:
+                binding["activate"] = self.activate
 
     def _apply_parts(self, binding: CommentedMap) -> None:
         if self.hide is not None:
@@ -219,7 +253,7 @@ def _lengthen(binding: CommentedMap) -> None:
     """Turn the short form of a knob into rotate and press, comments included."""
     rotate = CommentedMap()
     pressed = binding.get("press") or CommentedMap(entity=Quoted(str(binding["entity"])))
-    for name in ("entity", "step"):
+    for name in ("entity", "step", "adjust"):
         if name in binding:
             if name in binding.ca.items:
                 rotate.ca.items[name] = binding.ca.items.pop(name)
@@ -240,6 +274,7 @@ class DialForm:
     label: str = ""
     icon: str | None = None  # None: leave it as it is
     hold: bool = False
+    adjust: str | None = None  # None: leave it as it is; empty: the usual of the type
 
     def check(self) -> None:
         _check_text(self.label, self.icon)
@@ -259,6 +294,7 @@ class DialForm:
         if short and self.turn and self.press != "none":
             _set_entity(binding, self.turn, keep=("step", "label", "icon", "press", "hold"))
             _set_step(binding, self.step)
+            _set_text(binding, "adjust", self.adjust)
             if self.press == "same":
                 if "press" in binding and binding["press"] != {"entity": self.turn}:
                     del binding["press"]
@@ -270,6 +306,7 @@ class DialForm:
             if self.turn:
                 _set_action(binding, "rotate", self.turn)
                 _set_step(binding["rotate"], self.step)
+                _set_text(binding["rotate"], "adjust", self.adjust)
             else:
                 binding.pop("rotate", None)
             if self.press == "none":
@@ -285,13 +322,32 @@ class DialForm:
 
 @dataclass
 class PageForm:
-    """What the editor can set on a page. The first page only has a title."""
+    """What the editor can set on a page. The first page cannot be a sub-page."""
 
     title: str = ""
     sub: bool = False
+    icon: str | None = None  # None: leave it as it is; empty: the usual one
+    dot: bool | list | None = None  # None: leave it; True: automatic; False: never; or a list
 
     def check(self) -> None:
-        _check_text(self.title, None)
+        _check_text(self.title, self.icon)
+        if self.icon:
+            BridgeConfig._parse_page_icon("icon", self.icon)
+        if self.dot == []:
+            raise ValueError("Choose at least one entity, or switch the dot off")
+        if self.dot is not None:
+            BridgeConfig._parse_dot("dot", self.dot)
+
+    def brings_nothing(self) -> bool:
+        """Whether it only says what a page without settings already has."""
+        return not (self.title or self.icon) and self.dot in (None, True)
+
+    def leaves_nothing(self, written: set[str]) -> bool:
+        """Whether, of these settings, none would remain."""
+        cleared = {"title"}  # it brings nothing: an empty title removes the one written
+        cleared |= {"icon"} if self.icon == "" else set()
+        cleared |= {"dot"} if self.dot is True else set()
+        return self.brings_nothing() and written <= cleared
 
     def apply(self, page: CommentedMap) -> None:
         if not self.title:
@@ -307,6 +363,29 @@ class PageForm:
                 page["sub"] = True
             else:
                 page.insert(int("title" in page), "sub", True)
+        if self.icon == "":
+            page.pop("icon", None)
+        elif self.icon is not None and page.get("icon") != self.icon:
+            _put_setting(page, "icon", Quoted(self.icon))
+        if self.dot is True:
+            page.pop("dot", None)
+        elif self.dot is False:
+            if page.get("dot") is not False:
+                _put_setting(page, "dot", False)
+        elif self.dot is not None:
+            before = page.get("dot")
+            if not isinstance(before, list) or list(before) != self.dot:
+                written = CommentedSeq(self.dot)
+                written.fa.set_flow_style()
+                _put_setting(page, "dot", written)
+
+
+def _put_setting(page: CommentedMap, name: str, value: object) -> None:
+    """Change a setting of a page where it is, or add it after those that name the page."""
+    if name in page:
+        page[name] = value
+    else:
+        page.insert(sum(other in page for other in ("title", "sub", "icon")), name, value)
 
 
 @dataclass
@@ -399,12 +478,16 @@ class BehaviourForm:
     standby: dict | None  # as behaviour() gives it; None: the screen never rests
     home_after: float | None
     rules: list[dict]
+    knob_seconds: float | None = None  # before a key gives the knobs back; None: as it is
 
     def checked(self, pages: set[str]) -> BehaviourForm:
         """The same settings, tidied as they will be written; refuses what the daemon would."""
         standby = None if self.standby is None else _checked_standby(self.standby)
         if self.home_after is not None:
             _check_minutes("Back to the first page", self.home_after)
+        seconds, (low, high) = self.knob_seconds, KNOB_TIMES
+        if seconds is not None and not (type(seconds) in (int, float) and low <= seconds <= high):
+            raise ValueError(f"Knobs of a key: use a number of seconds from {low} to {high}")
         if not isinstance(self.rules, list):
             raise ValueError("rules: missing or of the wrong kind")
         rules = []
@@ -420,7 +503,7 @@ class BehaviourForm:
             if not (isinstance(page, str) and page in pages):
                 raise ValueError(f"{where}: choose one of the pages")
             rules.append({"entity": entity.strip(), "state": state.strip(), "page": page})
-        return BehaviourForm(standby, self.home_after, rules)
+        return BehaviourForm(standby, self.home_after, rules, seconds)
 
 
 def behaviour(config: BridgeConfig) -> dict:
@@ -439,6 +522,7 @@ def behaviour(config: BridgeConfig) -> dict:
         },
         "homeAfter": _minutes(config.home_after),
         "rules": [asdict(rule) for rule in config.auto_pages],
+        "knobSeconds": config.knob_seconds,
     }
 
 
@@ -557,12 +641,13 @@ class ConfigStore:
         return self._save(version, lambda text: _with_new_page(text, name, form)), name
 
     def save_page(self, name: str, form: PageForm, version: str) -> BridgeConfig:
-        """Change a page's title, and whether it is a sub-page."""
+        """Change a page's title, kind, icon and dot."""
         form.check()
         if name == HOME and form.sub:
             raise ValueError("The first page cannot be a sub-page")
         config = self._with_page(name)
-        if name == HOME and not form.title and config.home_title is None:
+        untouched = (config.home_title, config.home_icon, config.home_dot) == (None, None, None)
+        if name == HOME and untouched and form.brings_nothing():
             return config
         return self._save(version, lambda text: _with_page_settings(text, name, form))
 
@@ -683,6 +768,63 @@ class ConfigStore:
         self._backup().unlink(missing_ok=True)  # nor kept: it may have been replaced for cause
         return config
 
+    def export(self) -> str:
+        """The setup to keep elsewhere, without the way to Home Assistant."""
+        try:
+            text = self._bytes().decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise ValueError(f"{self.path.name} is not a text file") from None
+        return backup.export(text)
+
+    def inspect(self, chosen: bytes) -> dict:
+        """What restoring a chosen file would bring; nothing is changed."""
+        merged = backup.merge(chosen, self._bytes())
+        try:
+            handle, name = tempfile.mkstemp(prefix=".keys-", dir=self.path.parent)
+            temporary = Path(name)
+            try:
+                with os.fdopen(handle, "wb") as file:
+                    file.write(merged)
+                config = self._loaded(temporary)
+            finally:
+                temporary.unlink(missing_ok=True)
+        except OSError as error:
+            raise ValueError(f"The file cannot be checked: {error.strerror}") from None
+        places = [config, *config.pages.values()]
+        bindings = [
+            binding
+            for place in places
+            for section in _COUNTS
+            for binding in getattr(place, section).values()
+        ]
+        pictures = {
+            binding.icon
+            for binding in bindings
+            if binding.icon and not binding.icon.startswith(icons.PREFIX)
+        }
+        return {
+            "pages": len(places),
+            "keys": sum(len(place.keys) for place in places),
+            "knobs": sum(len(place.dials) for place in places),
+            "missing": sorted(
+                picture for picture in pictures if not (self.path.parent / picture).is_file()
+            ),
+        }
+
+    def restore(self, chosen: bytes, version: str) -> BridgeConfig:
+        """Replace the setup with a chosen file; the connection of this file stays."""
+        current = self._bytes()
+        if self._version(current) != version:
+            raise StaleConfig("keys.yaml has changed: reload the page and try again")
+        return self._replace(current, backup.merge(chosen, current))
+
+    def _loaded(self, temporary: Path) -> BridgeConfig:
+        """A candidate file, checked as at start-up; errors speak of keys.yaml."""
+        try:
+            return BridgeConfig.load(temporary, announce=False)
+        except ValueError as error:
+            raise ValueError(str(error).replace(str(temporary), self.path.name)) from None
+
     def undo(self, version: str) -> BridgeConfig:
         """Take back the last change made here, if the file is still as that change left it."""
         current = self._bytes()
@@ -726,17 +868,14 @@ class ConfigStore:
                     file.write(changed)
                     file.flush()
                     os.fsync(file.fileno())
-                try:
-                    config = BridgeConfig.load(temporary, announce=False)
-                except ValueError as error:
-                    raise ValueError(str(error).replace(str(temporary), self.path.name)) from None
-                backup = self._backup()
-                backup.unlink(missing_ok=True)
+                config = self._loaded(temporary)
+                previous = self._backup()
+                previous.unlink(missing_ok=True)
                 # Closed to others from the first byte: the file holds the token.
                 new = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                with os.fdopen(os.open(backup, new, 0o600), "wb") as file:
+                with os.fdopen(os.open(previous, new, 0o600), "wb") as file:
                     file.write(original)
-                backup.chmod(mode)
+                previous.chmod(mode)
                 temporary.chmod(mode)
                 if self.path.read_bytes() != original:
                     raise StaleConfig("keys.yaml has changed: reload the page and try again")
@@ -857,6 +996,12 @@ def _with_behaviour(text: str, form: BehaviourForm, shown: dict) -> str:
             continue
         changed = _set_setting(text, name, None if value is None else update, before="pages")
         _check_untouched(text, changed, lambda data, name=name: data.pop(name, None))
+        text = changed
+    seconds = form.knob_seconds
+    if seconds is not None and seconds != shown["knobSeconds"]:
+        update = None if seconds == KNOB_SECONDS else lambda old: seconds
+        changed = _set_setting(text, "knob_seconds", update, before="pages")
+        _check_untouched(text, changed, lambda data: data.pop("knob_seconds", None))
         text = changed
     return text
 
@@ -1026,7 +1171,9 @@ def _bindings(config: BridgeConfig, section: str, page: str) -> dict[int, KeyBin
 def _duplicated(text: str, name: str, new: str, title: str, config: BridgeConfig) -> str:
     """The text with a copy of a page after it."""
     if name == HOME:
-        text = _with_new_page(text, new, PageForm(title))
+        dot = config.home_dot
+        dot = None if dot is None else list(dot) or False
+        text = _with_new_page(text, new, PageForm(title, icon=config.home_icon, dot=dot))
         for index in sorted(config.keys):
             if block := _control_block(text, "keys", HOME, index):
                 text = _put(text, "keys", new, index, block)
@@ -1321,9 +1468,9 @@ def _with_page_settings(text: str, name: str, form: PageForm) -> str:
     first, spans = _pages(lines, top)
 
     def forget(data: dict) -> None:
-        page = data["pages"].pop(name, {})
-        page.pop("title", None)
-        page.pop("sub", None)
+        page = data["pages"].pop(name, None) or {}
+        for setting in ("title", "sub", "icon", "dot"):
+            page.pop(setting, None)
         if any(page.values()):
             data["pages"][name] = page
 
@@ -1338,11 +1485,9 @@ def _with_page_settings(text: str, name: str, form: PageForm) -> str:
             lines[first + 1 : first + 1] = _block(name, form, indent)
         return _joined(text, lines, newline, forget)
     _, start, stop, value = span
-    only_a_title = isinstance(value, yaml.MappingNode) and all(
-        key.value == "title" for key, _ in value.value
-    )
-    if name == HOME and not form.title and only_a_title:
-        return _without_page(text, name)
+    if name == HOME and isinstance(value, yaml.MappingNode):
+        if form.leaves_nothing({key.value for key, _ in value.value}):
+            return _without_page(text, name)
     if not (isinstance(value, yaml.MappingNode) and value.value):
         lines[start] = _open(lines[start])
     lines[start:stop] = _edited(lines[start:stop], _depth(lines[start]), form)

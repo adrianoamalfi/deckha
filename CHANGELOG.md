@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.2.0 — 2026-12-05
+
+Control and comfort. Still **alpha**.
+
+### Added
+
+- A key of a lamp or a fan can take the knobs when touched, to adjust brightness, colour
+  temperature, colour, effect, fan speed or preset, one column for each on the wide window; what
+  the touch does is chosen per key, and all of it can be set in the web editor.
+- Thermostats and media players can take the knobs too: temperature, mode, fan and preset; volume,
+  track and source. A mode that would switch a thermostat on waits for a push of its knob, and one
+  turn of the track knob skips one track.
+- Pages can have their own icon, shown on the keys that open them, and those keys show an amber dot
+  while something is on in the page: automatic, for chosen entities, or off. The dot appears by
+  itself on existing setups.
+- Backup and restore of the configuration from the web editor, without the Home Assistant address
+  and token, and a downloadable diagnostics file with names replaced.
+- Knobs and level keys for fan speed, `number` and `input_number` entities, and, with
+  `adjust: color_temp`, the colour temperature of lamps; all of them can be set in the web editor.
+- The log says when a gesture arrived and did nothing, and why; the hourly health line counts what
+  came from the deck.
+- The web editor says when a label does not fit on a key.
+- Links to report a problem or suggest something on GitHub, in the web editor, the website and the
+  documentation, with issue forms.
+
+### Fixed
+
+- A command refused by Home Assistant now leaves its reason in the log; a media player with nothing
+  to play says so on the wide window.
+- The web editor no longer offers a playing media player the commands it says it cannot do.
+
 ## 0.1.0 — 2026-12-03
 
 First public release, **alpha**.
@@ -16,12 +47,3 @@ First public release, **alpha**.
 - Screen rest, pages that appear by themselves, and orders from Home Assistant automations:
   notices, pages, highlighted keys, wake and rest.
 - Installer, hardened systemd service with watchdog, optional logs kept across restarts.
-
-### Remaining release checks
-
-- Installation on a freshly written SD card, following the published steps only.
-- Use over several days (the longest watched run lasted two hours, with no errors or restarts).
-- Raspberry Pi models other than the 3.
-
-The [status page](https://adrianoamalfi.github.io/deckha/docs/status/) lists the remaining release
-checks.

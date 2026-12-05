@@ -34,7 +34,9 @@ pages:
   window again until it next starts.
 - A page without `values` shows those of the first page; `values: []` shows none.
 - Every page change shows the page's name for a moment. A knob in use, the sign-in code and
-  notices come first.
+  notices come first. In the next release, so does a key that has
+  [the knobs](../knobs/#knobs-after-a-touch): notices from Home Assistant wait until it lets them
+  go.
 - The cover is asked only of Home Assistant itself. A player that gives an address elsewhere gets
   a music icon instead.
 - `views` is optional (all three, in the order above); `window:`, `values:` or a page's `window:`

@@ -16,6 +16,8 @@ _DOMAINS = {
     "switch": ("toggle-switch", "toggle-switch-off-outline", "cancel"),
     "input_boolean": ("toggle-switch", "toggle-switch-off-outline", "cancel"),
     "fan": ("fan", "fan-off", "cancel"),
+    "number": ("counter", "counter", "cancel"),
+    "input_number": ("counter", "counter", "cancel"),
     "cover": ("window-shutter-open", "window-shutter", "cancel"),
     "lock": ("lock-open-variant", "lock", "cancel"),
     "climate": ("thermostat", "thermostat", "cancel"),

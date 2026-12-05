@@ -37,8 +37,19 @@ _NETWORK_ERRORS = (
 )
 
 
+_REASON_LENGTH = 200
+
+
 class HAError(RuntimeError):
     pass
+
+
+class HARefusedError(HAError):
+    """Home Assistant understood the request and would not carry it out."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class HAAuthError(HAError):
@@ -119,7 +130,22 @@ class HAClient:
             if response.status == 401:
                 raise HAAuthError
             if response.status >= 400:
-                raise HAError(f"{domain}.{service} failed with HTTP {response.status}")
+                text = f"{domain}.{service} failed with HTTP {response.status}"
+                if reason := await self._reason(response):
+                    text += f": {reason}"
+                raise HARefusedError(text, response.status)
+
+    async def _reason(self, response: aiohttp.ClientResponse) -> str:
+        """What Home Assistant says about a refusal, fit for one line of the log."""
+        try:
+            message = (await response.json())["message"]
+        except (aiohttp.ClientError, ValueError, KeyError, TypeError):
+            return ""
+        if not isinstance(message, str):
+            return ""
+        if self.token:
+            message = message.replace(self.token, "***")
+        return " ".join(message.split())[:_REASON_LENGTH]
 
     async def fire_event(self, kind: str, data: dict[str, Any]) -> None:
         """Send an event to Home Assistant, which lets only administrators do it."""

@@ -8,7 +8,8 @@ import brandLogo from "../assets/brand/deckha-lockup-dark.png";
 
 const repository = "https://github.com/adrianoamalfi/deckha";
 const productPage = "https://www.ulanzi.de/it/products/d200x-creative-deck?variant=42163985940535";
-const release = "v0.1.0";
+const release = "v0.2.0";
+const newIssue = `${repository}/issues/new/choose`;
 const title = "DeckHA — Open-source control deck for Home Assistant";
 const description = "An independent, open-source bridge that turns the Ulanzi D200X into a physical control deck for Home Assistant.";
 
@@ -153,11 +154,12 @@ const order = `actions:
         <div>
           <p class="section-code">04 / ROTARY CONTROL</p>
           <h2 id="knobs" class="title">Turn a knob, watch the value.</h2>
-          <p class="lead">Dim a lamp, raise the volume, set the temperature or move a blind. The wide window follows your hand, then goes back to the clock, the music that is playing or the readings you picked.</p>
+          <p class="lead">Dim a lamp, raise the volume, set the temperature or move a blind. Touch the key of a lamp, a thermostat or a player and the knobs take its settings for a moment: colour, mode, track or source. The wide window follows your hand, then goes back to the clock, the music that is playing or the readings you picked.</p>
           <p class="mt-6"><a class="link" href={at("docs/knobs/")}>Knobs</a> and <a class="link" href={at("docs/wide-window/")}>the wide window</a></p>
         </div>
         <div class="grid gap-4">
           <img class="shot w-full" src={at("deck/window-dim-60.png")} width="458" height="196" alt="The wide window showing the desk lamp at 60% while its knob is turned" loading="lazy" />
+          <img class="shot w-full" src={at("deck/window-tuning.png")} width="458" height="196" alt="The wide window after a touch of the desk lamp: a column for brightness, colour temperature and colour" loading="lazy" />
           <img class="shot w-full" src={at("deck/window-playing.png")} width="458" height="196" alt="The wide window showing a track with its cover, artist and progress" loading="lazy" />
           <img class="shot w-full" src={at("deck/window-values.png")} width="458" height="196" alt="The wide window showing indoor temperature, humidity and weather" loading="lazy" />
         </div>
@@ -217,12 +219,16 @@ const order = `actions:
         </div>
       </section>
 
-      <section id="early" class="border-t border-line bg-panel" aria-labelledby="early-title">
+      <section id="project" class="border-t border-line bg-panel" aria-labelledby="project-title">
         <div class="wrap py-16 sm:py-20">
-          <p class="section-code">08 / RELEASE STATUS</p>
-          <h2 id="early-title" class="title">{release} is Alpha.</h2>
-          <p class="lead">Used with a real D200X and Raspberry Pi 3. Still to verify: installation on a freshly written SD card, a longer continuous run, and Raspberry Pi models beyond the Pi 3.</p>
-          <p class="mt-8"><a class="action action-quiet" href={at("docs/status/")}>See what has been tested</a></p>
+          <p class="section-code">08 / THE PROJECT</p>
+          <h2 id="project-title" class="title">Open source, on GitHub.</h2>
+          <p class="lead">{release} is Alpha: DeckHA is young, and things can still break or change. If something is not working, or you have an idea, open an issue.</p>
+          <div class="mt-8 flex flex-wrap gap-3">
+            <a class="action action-main" href={newIssue}>Open an issue</a>
+            <a class="action action-quiet" href={repository}>View the source</a>
+            <a class="action action-quiet" href={at("docs/status/")}>What is new</a>
+          </div>
         </div>
       </section>
     </main>
@@ -230,7 +236,7 @@ const order = `actions:
     <footer class="border-t border-line">
       <div class="wrap py-10 text-sm text-dim">
         <Author />
-        <p class="mt-6">DeckHA is open source under the <a class="link" href={`${repository}/blob/v0.1.0/LICENSE`}>MIT licence</a>. It is not affiliated with or endorsed by Ulanzi or Home Assistant; the deck’s protocol is reverse engineered. Interface illustrations on this site use invented data. The D200X product photo is from <a class="link" href={productPage}>Ulanzi’s official product page</a>.</p>
+        <p class="mt-6">DeckHA is open source <a class="link" href={repository}>on GitHub</a> under the <a class="link" href={`${repository}/blob/${release}/LICENSE`}>MIT licence</a>; problems and ideas go to <a class="link" href={`${repository}/issues`}>issues</a>. It is not affiliated with or endorsed by Ulanzi or Home Assistant; the deck’s protocol is reverse engineered. Interface illustrations on this site use invented data. The D200X product photo is from <a class="link" href={productPage}>Ulanzi’s official product page</a>.</p>
       </div>
     </footer>
 

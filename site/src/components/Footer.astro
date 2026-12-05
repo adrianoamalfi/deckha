@@ -5,9 +5,22 @@ import Author from "./Author.astro";
 ---
 
 <Default><slot /></Default>
-<div class="made-by"><Author /></div>
+<div class="made-by">
+  <p class="project">
+    DeckHA is open source <a href="https://github.com/adrianoamalfi/deckha">on GitHub</a>. Something not
+    working, or an idea? <a href="https://github.com/adrianoamalfi/deckha/issues/new/choose">Open an issue</a>.
+  </p>
+  <Author />
+</div>
 
 <style>
+  .project {
+    max-width: 42rem;
+    margin-bottom: 1rem;
+  }
+  .project a {
+    font-weight: 700;
+  }
   .made-by {
     margin-top: 2rem;
     padding-top: 1.5rem;

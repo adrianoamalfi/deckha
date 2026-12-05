@@ -70,7 +70,7 @@ def test_any_word_about_the_window_puts_it_to_use(tmp_path, body):
         ("values: [{label: Indoor}]\n", "value 1"),
         ("values: [{entity: sensor.a, icon: mdi:no-such-icon}]\n", "icon"),
         ("pages:\n  media: {window: big}\n", "pages.media.window"),
-        ("pages:\n  home: {values: []}\n", "only title and window"),
+        ("pages:\n  home: {values: []}\n", "only title, icon, dot and window"),
     ],
 )
 def test_mistakes_about_the_window_are_explained(tmp_path, body, said):

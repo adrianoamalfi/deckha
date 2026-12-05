@@ -45,7 +45,8 @@ home_assistant:
   token: "{token}"
 brightness: 100
 keys:
-  0_0: {{label: "Desk", tap: {{entity: light.desk}}}}
+  0_0: {{label: "Desk", tap: {{entity: light.desk}},
+        knobs: {{0: brightness, 1: color_temp, 2: color}}}}
   0_1: {{label: "Ceiling", tap: {{entity: light.ceiling}}}}
   0_2: {{page: lamps, label: "Lamps"}}
   0_3: {{label: "Movie night", tap: {{entity: scene.movie}}}}
@@ -134,6 +135,11 @@ def home() -> dict:
         entity(f"light.{name}", "off", title, supported_color_modes=["brightness"])
         for name, title in lights
     ]
+    found[0]["attributes"].update(
+        supported_color_modes=["color_temp", "hs"], color_mode="color_temp",
+        color_temp_kelvin=3000, min_color_temp_kelvin=2200, max_color_temp_kelvin=6500,
+        hs_color=[28.0, 66.0],
+    )  # fmt: skip
     found += [
         entity("scene.movie", "2026-01-01T00:00:00+00:00", "Movie night"),
         entity("switch.coffee", "off", "Coffee"),
@@ -243,6 +249,11 @@ async def deck_pictures(stage: Stage) -> None:
     await stage.press(WIDE_KEY)  # done with the knob
     await stage.set("light.desk", "on", brightness=178)
 
+    await stage.press(0)  # a touch of a lit lamp with knobs of its own takes them
+    stage.window("tuning")
+    stage.key(0, "key-tuning")
+    await stage.press(WIDE_KEY)  # the knobs are the page's again
+
     await stage.show(window.Readings)
     stage.window("values")
     board(stage.deck, "home")
@@ -297,6 +308,7 @@ async def deck_pictures(stage: Stage) -> None:
     stage.keys("lamps-on", (1, 2, 3))
     board(stage.deck, "lamps")
     await stage.press(0)
+    stage.key(2, "page-dot")  # back on the first page, with something on behind this key
 
 
 @contextlib.asynccontextmanager

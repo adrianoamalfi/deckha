@@ -4,18 +4,18 @@ description: What you need and how to install DeckHA on a Raspberry Pi.
 ---
 
 
-**Current release: v0.1.0 Alpha**, published 3 December 2026. These instructions install the
-published release tag, not the development branch.
+**Current release: v0.2.0 Alpha.** These instructions install the published release tag, not the
+development branch. Releases and source code are [on GitHub](https://github.com/adrianoamalfi/deckha).
 
 ## What you need
 
 - Ulanzi describes the D200X as having 14 customizable LCD keys and a 5.5-inch screen, along with
   2 buttons and 3 rotary encoders. [See the official product specifications](https://www.ulanzi.de/it/products/d200x-creative-deck?variant=42163985940535).
 - The visible control layout has 13 square LCD keys and one wide, pressable key/display: 14 controls
-  total. DeckHA v0.1.0 handles all 14, along with 2 buttons and 3 rotary encoders.
-- The tested deck firmware is 5.3.6.
-- Raspberry Pi 3 with a current 64-bit Raspberry Pi OS (tested: Pi 3 Model B, Debian 13 based);
-  other models are untried
+  total. DeckHA handles all 14, along with 2 buttons and 3 rotary encoders.
+- Deck firmware 5.3.6
+- Raspberry Pi 3 with a current 64-bit Raspberry Pi OS (DeckHA is developed on a Pi 3 Model B,
+  Debian 13 based)
 - A good power supply for the Pi (official Pi 3 supply: 5.1 V, 2.5 A). With a weak one the Pi
   reports under-voltage once the deck draws power from it
 - Home Assistant reachable over the network
@@ -32,7 +32,7 @@ sudo apt update && sudo apt install -y git
 ```
 
 ```bash
-git clone --branch v0.1.0 --depth 1 https://github.com/adrianoamalfi/deckha.git
+git clone --branch v0.2.0 --depth 1 https://github.com/adrianoamalfi/deckha.git
 cd deckha
 sudo ./install.sh
 ```
@@ -51,8 +51,6 @@ Assistant on your trusted local network; do not expose the editor to the interne
 <div class="pictures">
 <figure><img class="screen" src="/deckha/deck/window-code.png" alt="The wide window showing a six-digit browser code" width="350" height="150" loading="lazy" /><figcaption>The code, on the wide window.</figcaption></figure>
 </div>
-
-Running the installer again upgrades and restarts DeckHA; your configuration is left alone.
 
 The service restarts on its own when the deck is unplugged, until it is back, and also if DeckHA
 stops responding (systemd watchdog, 30 s). It runs confined: it can use the network and the deck,
@@ -77,6 +75,22 @@ sudo bash systemd/soak-report.sh
 
 The configuration is in `/etc/deckha/keys.yaml`, open to root and the service only. Change it from
 the [web editor](../web-editor/), or edit the file with `sudo` and run `sudo systemctl restart deckha`.
+
+## Upgrade
+
+In the folder you cloned, fetch the new release and run the installer again. It upgrades and
+restarts DeckHA; your configuration is left alone. If you no longer have that folder, clone the new
+release as under [Install](#install) and run the installer from there.
+
+```bash
+cd deckha
+git fetch --depth 1 origin tag v0.2.0
+git checkout v0.2.0
+sudo ./install.sh
+```
+
+Coming from 0.1.0, keys that open a page now show a dot while something is on in there; each
+[page](../pages/#icon-and-dot) can change or turn off its dot.
 
 ## Next
 

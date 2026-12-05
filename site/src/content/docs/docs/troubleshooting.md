@@ -59,3 +59,10 @@ sudo bash systemd/soak-report.sh
 
 Run from the source folder, it sums up restarts, errors, lost connections and under-voltage of the
 last 48 hours.
+
+## Still stuck?
+
+[Open an issue on GitHub](https://github.com/adrianoamalfi/deckha/issues/new/choose), or look through the [open ones](https://github.com/adrianoamalfi/deckha/issues). Say
+what you did, what you expected and what happened, and attach the [diagnostics
+file](../web-editor/#backup-and-diagnostics): *Settings* → *Download diagnostics* in the web editor.
+Read it before you share it, and never post your Home Assistant token.

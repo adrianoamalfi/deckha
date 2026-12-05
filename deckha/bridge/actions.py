@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from deckha.bridge import knobs
+
 # Services used when the config names only an entity.
 DEFAULT_SERVICES = {
     "scene": "turn_on",
@@ -62,6 +64,30 @@ CHOICES = {
     ),
 }
 
+# Media player services and the supported_features bits any of which allows them.
+_MEDIA_NEEDS = {
+    "media_next_track": 32,
+    "media_previous_track": 16,
+    "volume_up": 4 | 1024,
+    "volume_down": 4 | 1024,
+    "media_stop": 4096,
+}
+
+# A player in these states declares what it can do; at rest it may declare almost nothing.
+PLAYER_BUSY = frozenset({"playing", "paused"})
+
+
+def offered(domain: str, state: dict) -> list[tuple[str, str]]:
+    """The choices for a key, without those the entity says it cannot carry out."""
+    choices = list(CHOICES.get(domain, ()))
+    features = state.get("attributes", {}).get("supported_features")
+    if domain != "media_player" or state.get("state") not in PLAYER_BUSY:
+        return choices
+    if not isinstance(features, int):
+        return choices
+    return [c for c in choices if c[0] not in _MEDIA_NEEDS or features & _MEDIA_NEEDS[c[0]]]
+
+
 _OFF_STATES = frozenset(
     {"off", "closed", "closing", "locked", "locking", "idle", "paused", "standby", "docked",
      "not_home"}
@@ -72,6 +98,11 @@ _OPENINGS = frozenset({"garage", "gate", "door"})
 
 def domain_of(entity_id: str) -> str:
     return entity_id.split(".", 1)[0]
+
+
+def only_shows(domain: str, action: dict) -> bool:
+    """Whether pressing has nothing to do: a number is set by turning, unless a service is named."""
+    return domain in knobs.NUMBERS and not action.get("service")
 
 
 def default_service(domain: str) -> str:

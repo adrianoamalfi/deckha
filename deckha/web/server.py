@@ -12,12 +12,14 @@ import logging
 import math
 from collections.abc import Callable
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from deckha.bridge import actions
+from deckha import report
+from deckha.bridge import actions, activity, knobs, params
 from deckha.bridge.config import (
     HOME,
     TOKEN_PLACEHOLDER,
@@ -30,6 +32,7 @@ from deckha.bridge.window import CLOCK, PLAYING, VALUES, VIEWS, NowPlaying, Read
 from deckha.ha.client import HAAuthError, HAUnavailableError, fetch_states
 from deckha.hid.layout import BUTTONS, DIALS, LCD_KEYS
 from deckha.renderer import icons
+from deckha.web import backup
 from deckha.web.auth import SESSION_SECONDS, Pairing, TooSoon, WrongCode
 from deckha.web.store import (
     BehaviourForm,
@@ -63,8 +66,8 @@ _POLICY = (
 )
 # Kinds of entity a key can do something with.
 _DOMAINS = frozenset(actions.DEFAULT_SERVICES) | {
-    "climate", "cover", "fan", "group", "humidifier", "input_boolean", "light", "remote",
-    "siren", "switch", "valve",
+    "climate", "cover", "fan", "group", "humidifier", "input_boolean", "input_number", "light",
+    "number", "remote", "siren", "switch", "valve",
 }  # fmt: skip
 # Kinds of entity that can only be read, offered for the values of the wide window.
 _READ_ONLY = frozenset(
@@ -83,6 +86,7 @@ class WebEditor:
         port: int = 8080,
         pairing: Pairing | None = None,
         connection_pause: float = 5.0,
+        memory: report.LogMemory | None = None,
     ) -> None:
         self.bridge = bridge
         self.store = ConfigStore(config_path)
@@ -94,6 +98,7 @@ class WebEditor:
         # Home Assistant bans addresses that keep presenting bad tokens.
         self._connection_pause = connection_pause
         self._next_test = 0.0
+        self.memory = memory  # the log, for the diagnostics
         self._runner: web.AppRunner | None = None
 
     async def start(self) -> bool:
@@ -145,6 +150,10 @@ class WebEditor:
         app.router.add_put("/api/brightness", self._brightness)
         app.router.add_put("/api/behaviour", self._behaviour)
         app.router.add_put("/api/connection", self._connection)
+        app.router.add_get("/api/backup", self._backup)
+        app.router.add_post("/api/restore/check", self._check_restore)
+        app.router.add_post("/api/restore", self._restore)
+        app.router.add_get("/api/diagnostics", self._diagnostics)
         app.router.add_post("/api/move", self._move)
         app.router.add_post("/api/copy", self._copy)
         app.router.add_post("/api/paste", self._paste)
@@ -252,6 +261,9 @@ class WebEditor:
                         or "",
                         "sub": config.is_sub(name),
                         "openedFrom": _openers(config, name),
+                        "icon": config.icon_on(name) or "",
+                        "dot": _dot(config.dot_on(name)),
+                        "watched": sorted(activity.watched(config, name)),
                     }
                     for name in (HOME, *config.pages)
                 ],
@@ -339,6 +351,7 @@ class WebEditor:
         described = {
             "turn": turn,
             "step": rotate.get("step"),
+            "adjust": rotate.get("adjust") or "",
             "press": action,
             "pressEntity": press["entity"] if press and action == "other" else "",
             "label": binding.label or "",
@@ -392,7 +405,7 @@ class WebEditor:
                     "label": actions.COMMANDS.get(service, ("",))[0],  # drawn on the key
                     "risk": actions.risk(domain, service or usual, state),
                 }
-                for service, text in actions.CHOICES.get(domain, ())
+                for service, text in actions.offered(domain, state)
             ]
             found.append(
                 {
@@ -401,6 +414,11 @@ class WebEditor:
                     "domain": domain,
                     "risk": reason,
                     "actions": offered,
+                    "knobs": list(params.offered(domain, state))
+                    if domain in params.PARAMETERS
+                    else [],
+                    "colorTemp": domain == "light"
+                    and knobs.may_have(domain, state, knobs.COLOR_TEMP),
                 }
             )
         return web.json_response(sorted(found, key=lambda entity: entity["id"]))
@@ -433,10 +451,13 @@ class WebEditor:
             binding = BridgeConfig._parse_key("preview", form.preview(current))
         except ValueError as error:
             return _problem(400, str(error))
+        headers = {"X-Level": self.bridge.level_support(binding, page)}
+        if self.bridge.name_cut(binding, page):
+            headers["X-Name"] = "cut"
         return web.Response(
             body=self.bridge.preview(binding, page, held=body.get("held") is True),
             content_type="image/png",
-            headers={"X-Level": self.bridge.level_support(binding, page)},
+            headers=headers,
         )
 
     async def _preview_window(self, request: web.Request) -> web.Response:
@@ -483,6 +504,33 @@ class WebEditor:
     async def _undo(self, request: web.Request) -> web.Response:
         body = await _body(request)
         return await self._write(self.store.undo, (), body.get("version"), "last change undone")
+
+    # --- backup and diagnostics ---
+
+    async def _backup(self, request: web.Request) -> web.Response:
+        try:
+            text = await asyncio.to_thread(self.store.export)
+        except ValueError as error:
+            return _problem(400, str(error))
+        return _download(f"deckha-backup-{date.today()}.yaml", text)
+
+    async def _check_restore(self, request: web.Request) -> web.Response:
+        chosen = await _upload(request)
+        try:
+            found = await asyncio.to_thread(self.store.inspect, chosen)
+        except ValueError as error:
+            return _problem(400, str(error))
+        return web.json_response(found)
+
+    async def _restore(self, request: web.Request) -> web.Response:
+        chosen = await _upload(request)
+        version = request.query.get("version")
+        return await self._write(self.store.restore, (chosen,), version, "setup restored")
+
+    async def _diagnostics(self, request: web.Request) -> web.Response:
+        # Replacing many names takes a Pi a while: the deck must not wait for it.
+        text = await asyncio.to_thread(report.build, self.bridge, self.store.path, self.memory)
+        return _download(f"deckha-diagnostics-{date.today()}.txt", text)
 
     # --- changing ---
 
@@ -666,7 +714,9 @@ class WebEditor:
 
     async def _behaviour(self, request: web.Request) -> web.Response:
         body = await _body(request)
-        form = BehaviourForm(body.get("standby"), body.get("homeAfter"), body.get("rules"))
+        form = BehaviourForm(
+            body.get("standby"), body.get("homeAfter"), body.get("rules"), body.get("knobSeconds")
+        )
         save = self.store.save_behaviour
         return await self._write(save, (form,), body.get("version"), "rest and pages saved")
 
@@ -741,6 +791,7 @@ class WebEditor:
         return web.json_response({})
 
 
+_KNOB_NUMBERS = tuple(str(index) for index in range(DIALS))
 _KINDS = {"keys": "key", "dials": "knob", "buttons": "button"}
 
 
@@ -816,6 +867,9 @@ def _described(binding: KeyBinding | None) -> dict | None:
         "label": binding.label or "",
         **_icon(binding),
         "style": binding.style or "",
+        "adjust": binding.adjust or "",
+        "knobs": {str(index): param for index, param in sorted(binding.knobs.items())},
+        "activate": binding.activate or "",
         "hold": binding.hold,
         "hide": list(binding.hide),
         "order": list(binding.order),
@@ -833,12 +887,20 @@ def _form(body: dict) -> KeyForm:
         page=body.get("page_to", ""),
         hide=body.get("hide"),
         order=body.get("order"),
+        adjust=body.get("adjust"),
+        knobs=body.get("knobs"),
+        activate=body.get("activate"),
     )
+    if isinstance(form.knobs, dict) and not all(
+        index in _KNOB_NUMBERS and isinstance(param, str) for index, param in form.knobs.items()
+    ):
+        raise ValueError("knobs: missing or of the wrong kind")
     optional = (str, type(None))
     parts = (list, type(None))
     _checked(
         form, entity=str, label=str, icon=optional, style=str, hold=bool, service=optional,
-        page=str, hide=parts, order=parts,
+        page=str, hide=parts, order=parts, adjust=optional, knobs=(dict, type(None)),
+        activate=optional,
     )  # fmt: skip
     if not (form.entity or form.page):
         raise ValueError("Choose an entity or a page")
@@ -868,9 +930,21 @@ def _page(name: object) -> str:
     return name
 
 
+def _dot(chosen: tuple[str, ...] | None) -> bool | list[str]:
+    """What lights the dot of a page, as the editor writes it back."""
+    return True if chosen is None else list(chosen) or False
+
+
 def _page_form(body: dict) -> PageForm:
-    form = PageForm(title=body.get("title", ""), sub=body.get("sub", False))
-    _checked(form, title=str, sub=bool)
+    form = PageForm(
+        title=body.get("title", ""),
+        sub=body.get("sub", False),
+        icon=body.get("icon"),
+        dot=body.get("dot"),
+    )
+    if isinstance(form.dot, list) and not all(isinstance(one, str) for one in form.dot):
+        raise ValueError("dot: missing or of the wrong kind")
+    _checked(form, title=str, sub=bool, icon=(str, type(None)), dot=(bool, list, type(None)))
     form.title = form.title.strip()
     return form
 
@@ -884,6 +958,7 @@ def _dial_form(body: dict) -> DialForm:
         label=body.get("label", ""),
         icon=body.get("icon"),
         hold=body.get("hold", False),
+        adjust=body.get("adjust"),
     )
     if isinstance(form.step, bool):
         raise ValueError("step: use a positive number")
@@ -896,6 +971,7 @@ def _dial_form(body: dict) -> DialForm:
         label=str,
         icon=(str, type(None)),
         hold=bool,
+        adjust=(str, type(None)),
     )
 
 
@@ -927,6 +1003,24 @@ def _checked(form, **kinds):
             raise ValueError(f"{name}: missing or of the wrong kind")
     form.check()
     return form
+
+
+async def _upload(request: web.Request) -> bytes:
+    """A chosen file, read up to just past the largest accepted: other requests are smaller."""
+    data = bytearray()
+    async for piece in request.content.iter_chunked(65536):
+        data += piece
+        if len(data) > backup.LIMIT:
+            break
+    return bytes(data)
+
+
+def _download(name: str, text: str) -> web.Response:
+    return web.Response(
+        text=text,
+        content_type="text/plain",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 async def _body(request: web.Request) -> dict:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deckha"
-version = "0.1.0"
+version = "0.2.0"
 description = "Bridge Ulanzi D200X to Home Assistant on Raspberry Pi"
 readme = "README.md"
 license = "MIT"
@@ -37,6 +37,7 @@ deckha = "deckha.cli:main"
 Repository = "https://github.com/adrianoamalfi/deckha"
 Documentation = "https://adrianoamalfi.github.io/deckha/docs/"
 Changelog = "https://github.com/adrianoamalfi/deckha/blob/main/CHANGELOG.md"
+Issues = "https://github.com/adrianoamalfi/deckha/issues"
 
 [tool.setuptools.packages.find]
 include = ["deckha*"]
