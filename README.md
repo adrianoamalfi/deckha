@@ -7,7 +7,7 @@ customizable LCD keys and a 5.5-inch screen. Its visible control layout has 13 s
 one wide, pressable key/display: 14 controls total. DeckHA **handles all 14**, three knobs and two
 buttons. A Raspberry Pi runs it, so no computer has to stay on.
 
-**Latest release: [v0.2.0 Alpha](https://github.com/adrianoamalfi/deckha/releases/tag/v0.2.0).**
+**Latest release: [v0.3.0 Alpha](https://github.com/adrianoamalfi/deckha/releases/tag/v0.3.0).**
 DeckHA is developed in the open here on GitHub: if something is not working or you have an idea,
 [open an issue](https://github.com/adrianoamalfi/deckha/issues). DeckHA is not affiliated with or endorsed by Ulanzi or Home Assistant.
 
@@ -25,19 +25,22 @@ lists the hardware specifications and product photos.
 ## What you can do with it
 
 - **See the real state.** Keys show what Home Assistant reports, including waiting, failed,
-  unavailable and offline.
+  unavailable and offline. A key can show a sensor or door on its own, or control a different entity
+  when pressed.
 - **Turn a knob** to dim a lamp, raise the volume, set the temperature, move a blind, change a fan
   speed, a Home Assistant number or a lamp's colour temperature, and watch the value on the wide
   window.
 - **Touch a key and tune it.** A lamp, a fan, a thermostat or a player can take the knobs for a
   moment: colour and effect, temperature and mode, volume, track and source.
 - **Organise pages** and sub-pages, each with its own icon and a dot while something is on in there,
-  and see the clock, your readings or what is playing.
+  and show the clock, current weather, your readings or what is playing.
 - **Set it up in your browser.** No file needs to be edited, and you can still edit it by hand.
-  Backup, restore and a diagnostics file are there too.
+  Find backups, diagnostics, host status and version information in the System settings tab.
+- **Control an alarm panel.** Choose an arming mode the panel supports, see its state on a key and
+  manage the panel’s code from Settings.
 - **Let automations speak up** with notices, pages and highlighted keys.
-- **Stay safe.** Unlocking, alarm panels, opening valves and opening garage, gate or door covers are
-  refused unless the control asks you to hold it. Scenes and scripts are not inspected.
+- **Stay safe.** Unlocking, disarming or triggering an alarm, opening valves and opening garage,
+  gate or door covers require a long press. Scenes and scripts are not inspected.
 
 ![The web editor: the deck on the left, the settings of the Desk key on the right](site/public/editor/key.webp)
 
@@ -63,7 +66,7 @@ sudo apt update && sudo apt install -y git
 ```
 
 ```bash
-git clone --branch v0.2.0 --depth 1 https://github.com/adrianoamalfi/deckha.git
+git clone --branch v0.3.0 --depth 1 https://github.com/adrianoamalfi/deckha.git
 cd deckha
 sudo ./install.sh
 ```

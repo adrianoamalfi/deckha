@@ -1,0 +1,77 @@
+/* Only the catalog page itself; components have their own files. */
+@layer components {
+  .catalog {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: var(--space-5) var(--space-4) var(--space-7);
+    display: grid;
+    gap: var(--space-6);
+  }
+  .catalog > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    justify-content: space-between;
+  }
+  .catalog section {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .catalog h2 {
+    padding-bottom: var(--space-2);
+    border-bottom: var(--line-strong) solid var(--color-edge);
+  }
+  .swatches {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: var(--space-3);
+  }
+  .swatch {
+    border: var(--line-width) solid var(--color-line);
+    border-radius: var(--radius-2);
+    overflow: hidden;
+    background: var(--color-surface);
+  }
+  .swatch > span {
+    display: block;
+    height: 3rem;
+  }
+  .swatch > div {
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-s);
+  }
+  .swatch code {
+    display: block;
+  }
+  .demo {
+    display: grid;
+    gap: var(--space-4);
+    max-width: 28rem;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    align-items: center;
+  }
+  .icons-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+    gap: var(--space-2);
+  }
+  .icons-grid div {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-s);
+  }
+  .icons-grid .icon {
+    font-size: 1.5rem;
+  }
+  .space-bar {
+    background: var(--color-accent);
+    height: var(--space-3);
+    border-radius: var(--radius-1);
+  }
+}

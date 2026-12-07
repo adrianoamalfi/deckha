@@ -37,7 +37,7 @@ _SETTINGS = (
 _CONNECTION = ("url", "token")
 _KEY_SETTINGS = (
     "tap", "page", "label", "icon", "style", "adjust", "show_state", "hold", "hide", "order",
-    "knobs", "activate",
+    "knobs", "activate", "show",
 )  # fmt: skip
 _BUTTON_SETTINGS = ("tap", "page", "label", "hold")
 _DIAL_SETTINGS = ("rotate", "press", "label", "icon", "hold")
@@ -57,7 +57,7 @@ _PAGE_SETTINGS = (
     "title", "sub", "icon", "dot", "keys", "dials", "buttons", "window", "values", "values_style",
 )  # fmt: skip
 _HOME_SETTINGS = ("title", "icon", "dot", "window")  # the rest is at the top of the file
-_WINDOW_SETTINGS = ("views", "player")
+_WINDOW_SETTINGS = ("views", "player", "weather")
 _VALUE_SETTINGS = ("entity", "label", "icon", "min", "max")
 _PAGE_NAME = re.compile(r"[a-z0-9_-]{1,30}")
 
@@ -243,6 +243,7 @@ class KeyBinding:
     press: dict[str, Any] | None = None
     icon: str | None = None
     label: str | None = None
+    show: str | None = None  # the entity this key shows, when it is not the one it acts on
     show_state: bool | None = None  # None: decided by the entity's domain
     style: str | None = None  # "gauge": the key shows the entity's level
     adjust: str | None = None  # "color_temp": the instrument key of a lamp shows that
@@ -276,6 +277,7 @@ class Window:
 
     views: tuple[str, ...] = VIEWS  # in the order pressing goes round
     player: str | None = None  # whose track the "playing" view shows
+    weather: str | None = None  # whose conditions the "weather" view shows
 
 
 @dataclass
@@ -517,7 +519,14 @@ class BridgeConfig:
             and player.startswith("media_player.")
         ):
             raise ValueError("window.player: expected an id such as media_player.kitchen")
-        return Window(tuple(views), player)
+        weather = data.get("weather")
+        if weather is not None and not (
+            isinstance(weather, str)
+            and _ENTITY_ID.fullmatch(weather)
+            and weather.startswith("weather.")
+        ):
+            raise ValueError("window.weather: expected an id such as weather.home")
+        return Window(tuple(views), player, weather)
 
     @staticmethod
     def _parse_values(where: str, data: object) -> list[WindowValue]:
@@ -694,6 +703,16 @@ class BridgeConfig:
         show_state = data.get("show_state")
         if show_state is not None and not isinstance(show_state, bool):
             raise ValueError(f"{where}.show_state: expected true or false, found {show_state!r}")
+        shown = data.get("show")
+        if shown is not None:
+            if not gauge:
+                raise ValueError(f"{where}.show: only a key can show another entity")
+            if not isinstance(shown, str) or not _ENTITY_ID.fullmatch(shown):
+                raise ValueError(
+                    f"{where}.show: expected an id such as sensor.hall, found {shown!r}"
+                )
+            if page is not None:
+                raise ValueError(f"{where}: use either show or page, not both")
         style = data.get("style")
         if style is not None:
             if style != "gauge" or not gauge or not data.get("tap"):
@@ -725,6 +744,7 @@ class BridgeConfig:
             icon=data.get("icon"),
             label=data.get("label"),
             show_state=data.get("show_state"),
+            show=shown,
         )
 
     @staticmethod

@@ -66,7 +66,10 @@ dials:
 buttons:
   0: {{page: previous}}
   1: {{page: next}}
-window: {{views: [clock, playing, values], player: media_player.room}}
+window:
+  views: [clock, playing, values, weather]
+  player: media_player.room
+  weather: weather.home
 standby: {{after: 5, dim: 20, off_after: 15}}
 home_after: 10
 auto_pages:
@@ -80,6 +83,7 @@ pages:
     title: "Climate"
     keys:
       0_0: {{style: gauge, tap: {{entity: climate.home}}, label: "Heating"}}
+      0_1: {{show: sensor.indoor, label: "Indoor"}}
   lamps:
     title: "Lamps"
     sub: true
@@ -153,12 +157,15 @@ def home() -> dict:
                media_position_updated_at=datetime.now(UTC).isoformat(),
                entity_picture="/api/media_player_proxy/media_player.room?token=x"),
         entity("vacuum.robot", "docked", "Vacuum"),
+        entity("binary_sensor.hall_door", "off", "Hall door", device_class="door"),
+        entity("alarm_control_panel.house", "disarmed", "House alarm", code_format="number"),
         entity("cover.garage", "closed", "Garage", device_class="garage"),
         entity("sensor.indoor", "21.4", "Indoor", unit_of_measurement="°C",
                device_class="temperature"),
         entity("sensor.humidity", "48", "Humidity", unit_of_measurement="%",
                device_class="humidity"),
-        entity("weather.home", "partlycloudy", "Outside", temperature=9, temperature_unit="°C"),
+        entity("weather.home", "partlycloudy", "Outside", temperature=9, temperature_unit="°C",
+               humidity=64, wind_speed=12, wind_speed_unit="km/h"),
     ]  # fmt: skip
     return {state["entity_id"]: state for state in found}
 
@@ -309,6 +316,8 @@ async def deck_pictures(stage: Stage) -> None:
     board(stage.deck, "lamps")
     await stage.press(0)
     stage.key(2, "page-dot")  # back on the first page, with something on behind this key
+    await stage.show(window.NowWeather)
+    stage.window("weather")
 
 
 @contextlib.asynccontextmanager
@@ -394,6 +403,14 @@ class Browser:
         )
         return result["result"].get("value")
 
+    async def wait(self, condition: str) -> None:
+        try:
+            async with asyncio.timeout(12):
+                while not await self.run(condition):  # noqa: ASYNC110 - browser polling
+                    await asyncio.sleep(0.1)
+        except TimeoutError as error:
+            raise RuntimeError(f"Screenshot target did not appear: {condition}") from error
+
     async def size(self, width: int, height: int) -> None:
         await self.send(
             "Emulation.setDeviceMetricsOverride",
@@ -426,6 +443,7 @@ async def editor_pictures(stage: Stage) -> None:
             async with session.ws_connect(page["webSocketDebuggerUrl"], max_msg_size=0) as ws:
                 browser = Browser(ws)
                 await browser.size(1280, 860)
+                await browser.wait('Boolean(document.getElementById("ask"))')
                 await browser.run("document.getElementById('ask').click()")
                 await wait_until(lambda: isinstance(stage.bridge.panel, CodePanel))
                 await stage.settle()
@@ -434,26 +452,54 @@ async def editor_pictures(stage: Stage) -> None:
                 code = json.dumps(stage.bridge.panel.code)
                 await browser.run(
                     f"document.getElementById('code').value = {code};"
-                    "document.getElementById('code').form.requestSubmit()"
+                    "document.getElementById('code')"
+                    ".dispatchEvent(new Event('input',{bubbles:true}))"
                 )
-                await asyncio.sleep(3)
+                await browser.run("document.getElementById('code').form.requestSubmit()")
+                await browser.wait(
+                    '!document.getElementById("editor").hidden && deck?.ha === "online"'
+                )
                 await browser.run("document.querySelector('#grid').children[0].click()")
+                await browser.wait('document.getElementById("preview").naturalWidth === 196')
                 await browser.shot("key")
-                for name, script in (
-                    ("knob", "document.querySelector('#dials').children[0].click()"),
-                    ("window", "document.getElementById('window').click()"),
-                    ("settings", "document.getElementById('settings').click()"),
-                    ("pages", "document.getElementById('close').click();"
-                     "const tab = () => [...document.querySelectorAll('#pages button')];"
-                     "tab().find(b => b.textContent.trim() === 'Climate').click();"
-                     "setTimeout(() => tab().find(b => b.textContent.trim() === '⋯')"
-                     ".click(), 600)"),
+                for name, target, visible in (
+                    ("knob", "#dials button", "#dial-form"),
+                    ("window", "#window", "#window-form"),
+                    ("settings", "#settings", "#settings-view"),
                 ):  # fmt: skip
-                    await browser.run(script)
+                    await browser.run(f"document.querySelector({json.dumps(target)}).click()")
+                    await browser.wait(f"!document.querySelector({json.dumps(visible)}).hidden")
                     await browser.shot(name)
+                await browser.run(
+                    "document.getElementById('close').click();"
+                    "[...document.querySelectorAll('#pages button')]"
+                    ".find(button => button.textContent.trim() === 'Climate').click()"
+                )
+                await browser.wait(
+                    'deck?.page === "climate" && Boolean(document.getElementById("sum-edit"))'
+                )
+                await browser.run("document.getElementById('sum-edit').click()")
+                await browser.wait('!document.getElementById("page-form").hidden')
+                await browser.shot("pages")
+                await browser.run("document.querySelector('#grid').children[1].click()")
+                await browser.wait(
+                    'document.getElementById("key-show")?.value === "sensor.indoor" && '
+                    'document.getElementById("preview").naturalWidth === 196'
+                )
+                await browser.shot("reading")
+                await browser.run("document.getElementById('settings').click()")
+                await browser.run("document.getElementById('settings-tab-home').click()")
+                await browser.wait('Boolean(document.getElementById("settings-alarm-code-input"))')
+                await browser.run(
+                    "document.getElementById('settings-alarm-code-save')"
+                    ".scrollIntoView({block: 'center'})"
+                )
+                await browser.shot("alarm")
                 await browser.size(390, 844)
                 await browser.run("location.reload()")
-                await asyncio.sleep(3)
+                await browser.wait(
+                    '!document.getElementById("editor").hidden && deck?.ha === "online"'
+                )
                 await browser.shot("phone")
     finally:
         chrome.terminate()

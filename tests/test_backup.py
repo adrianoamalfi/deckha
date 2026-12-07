@@ -76,6 +76,14 @@ def test_a_connection_written_on_one_line_is_left_out_too():
     assert text == "brightness: 5\n"
 
 
+def test_inline_alarm_codes_are_not_exported_or_restored():
+    former = "keys:\n  0_0:\n    tap: {entity: alarm_control_panel.hall, code: 'fixture-only'}\n"
+    saved = backup.export(former)
+    assert "fixture-only" not in saved
+    assert "alarm_control_panel.hall" in saved
+    assert b"fixture-only" not in backup.merge(former.encode(), OTHER.encode())
+
+
 def test_a_file_that_cannot_be_cleaned_for_sure_is_not_given_out():
     whole = f'{{home_assistant: {{url: "{URL}", token: "{TOKEN}"}}, brightness: 5}}\n'
     with pytest.raises(ValueError, match="by hand"):

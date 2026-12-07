@@ -3,17 +3,20 @@ title: Releases and help
 description: The current release of DeckHA, what is new in it and where to report a problem.
 ---
 
-**Latest release: [v0.2.0 Alpha](https://github.com/adrianoamalfi/deckha/releases/tag/v0.2.0).** Alpha means that DeckHA is young:
+**Latest release: [v0.3.0 Alpha](https://github.com/adrianoamalfi/deckha/releases/tag/v0.3.0).** Alpha means that DeckHA is young:
 things can still break or change between versions.
 
-## New in 0.2.0
+## New in 0.3.0
 
-- Touch a key of a lamp, fan, thermostat or player and the [knobs take its
-  settings](../knobs/#knobs-after-a-touch).
-- Knobs and level keys for fan speed, Home Assistant numbers and the colour temperature of lamps.
-- Pages with their own [icon and a dot](../pages/#icon-and-dot) while something is on in them.
-- [Backup, restore and diagnostics](../web-editor/#backup-and-diagnostics) in the web editor.
-- Clearer messages when a command is refused or a press does nothing.
+- A [key can show a live entity](../keys/#show-one-entity-press-another) and optionally act on
+  another entity when pressed.
+- [Alarm panel controls](../keys/#alarm-panels) for supported modes, with long presses for disarming
+  and triggering and a separate store for each panel’s code.
+- [Current weather](../wide-window/) on the wide window, with a preview in the editor.
+- [Web editor](../web-editor/) with light and dark themes, page settings and separate status for
+  the deck and Home Assistant. The System tab includes host status, logs, version, updates and backups.
+- The service waits when the D200X is unplugged. Readings yield to press feedback and command
+  confirmations when the display is busy.
 
 The full list is in the [changelog](https://github.com/adrianoamalfi/deckha/blob/main/CHANGELOG.md). To upgrade, see [getting
 started](../getting-started/#upgrade).

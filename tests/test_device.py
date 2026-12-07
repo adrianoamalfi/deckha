@@ -165,6 +165,7 @@ def test_write_failure_raises():
 
 def test_missing_deck_raises_a_clear_error():
     deck = DeckDevice(find=lambda: [], opener=FakeChannel)
+    assert deck.available() is False
     with pytest.raises(DeckNotAvailableError, match="No D200X"):
         deck.open()
 
@@ -228,3 +229,9 @@ def test_showing_a_window_picture_switches_to_background_mode_and_back():
         assert set(window_modes(channels[0])[count:]) == {b"20"}
     finally:
         deck.close()
+
+
+def test_available_needs_the_protocol_interface():
+    keyboard_only = [DeckInterface(b"kbd", 1, 1, 6, "ulanzi")]
+    assert DeckDevice(find=lambda: keyboard_only, opener=FakeChannel).available() is False
+    assert DeckDevice(find=lambda: INTERFACES, opener=FakeChannel).available() is True

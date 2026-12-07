@@ -14,7 +14,8 @@ import re
 import stat
 import tempfile
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -74,9 +75,12 @@ class KeyForm:
     adjust: str | None = None  # None: leave it as it is; empty: the usual of the type
     knobs: dict | None = None  # what each knob turns after a touch; None: leave; empty: none
     activate: str | None = None  # what that touch does; None: leave it as it is
+    show: str | None = None  # the entity the key shows; None: leave it; empty: the one it acts on
 
     def check(self) -> None:
         _check_text(self.label, self.icon)
+        if self.page and self.show:
+            raise ValueError("A key that shows another page shows no entity")
         if self.page and self.entity:
             raise ValueError("Choose either an entity or a page")
         parts = {"hide": self.hide, "order": self.order}
@@ -99,8 +103,13 @@ class KeyForm:
             face = {"page": self.page, "label": self.label or None, "icon": icon or None}
             return face | self._parts(current)
         before = (current.tap if current else None) or {}
+        if not self.entity:  # it only shows something: there is nothing to press
+            face = {"show": self.show or None, "label": self.label or None, "icon": icon or None}
+            return face | self._parts(current)
         same = str(before.get("entity", "")).split(".")[0] == self.entity.split(".")[0]
         tap = {**(before if same else {}), "entity": self.entity}
+        if before.get("entity") != self.entity:
+            tap.pop("code", None)
         if self.service is not None and tap.get("service") != (self.service or None):
             tap = {"entity": self.entity} | ({"service": self.service} if self.service else {})
         data = {
@@ -109,6 +118,7 @@ class KeyForm:
             "icon": icon or None,
             "style": self.style or None,
             "hold": self.hold,
+            "show": self.show or None,
         }
         adjust = self.adjust
         if adjust is None and same and current:
@@ -121,7 +131,16 @@ class KeyForm:
 
     def apply(self, binding: CommentedMap) -> None:
         if self.page:
-            for name in ("tap", "style", "adjust", "show_state", "hold", "knobs", "activate"):
+            for name in (
+                "tap",
+                "style",
+                "adjust",
+                "show_state",
+                "hold",
+                "knobs",
+                "activate",
+                "show",
+            ):
                 binding.pop(name, None)
             if binding.get("page") != self.page:
                 binding["page"] = Quoted(self.page)
@@ -130,6 +149,14 @@ class KeyForm:
             self._apply_parts(binding)
             return
         binding.pop("page", None)
+        _set_text(binding, "show", self.show)
+        if not self.entity:  # a key that only shows
+            for name in ("tap", "style", "adjust", "hold", "knobs", "activate"):
+                binding.pop(name, None)
+            _set_text(binding, "label", self.label)
+            _set_text(binding, "icon", self.icon)
+            self._apply_parts(binding)
+            return
         before = str((binding.get("tap") or {}).get("entity", ""))
         _set_action(binding, "tap", self.entity)
         self._apply_knobs(binding, before.split(".")[0] == self.entity.split(".")[0])
@@ -184,6 +211,7 @@ def _set_entity(action: CommentedMap, entity: str, keep: tuple[str, ...] = ()) -
     before = str(action.get("entity", ""))
     if before == entity:
         return
+    action.pop("code", None)  # legacy inline alarm codes belong to the previous panel
     if before.split(".")[0] != entity.split(".")[0]:
         # A service and its data only make sense for the kind of entity they were for.
         for name in [name for name in action if name != "entity" and name not in keep]:
@@ -390,10 +418,11 @@ def _put_setting(page: CommentedMap, name: str, value: object) -> None:
 
 @dataclass
 class WindowForm:
-    """The views pressing the wide window goes round, and whose track it shows."""
+    """The views pressing the wide window goes round, whose track and whose weather it shows."""
 
     views: list[str]
     player: str = ""
+    weather: str = ""
 
     def check(self) -> None:
         if not self.views or any(
@@ -404,6 +433,10 @@ class WindowForm:
             _ENTITY_ID.fullmatch(self.player) and self.player.startswith("media_player.")
         ):
             raise ValueError("Choose a media player")
+        if self.weather and not (
+            _ENTITY_ID.fullmatch(self.weather) and self.weather.startswith("weather.")
+        ):
+            raise ValueError("Choose a weather entity")
 
     def apply(self, section: CommentedMap) -> None:
         if list(section.get("views") or VIEWS) != self.views or "views" not in section:
@@ -414,6 +447,10 @@ class WindowForm:
             section.pop("player", None)
         elif section.get("player") != self.player:
             section["player"] = Quoted(self.player)
+        if not self.weather:
+            section.pop("weather", None)
+        elif section.get("weather") != self.weather:
+            section["weather"] = Quoted(self.weather)
 
 
 @dataclass
@@ -861,28 +898,16 @@ class ConfigStore:
     def _replace(self, original: bytes, changed: bytes) -> BridgeConfig:
         mode = stat.S_IMODE(self.path.stat().st_mode)
         try:
-            handle, name = tempfile.mkstemp(prefix=".keys-", dir=self.path.parent)
-            temporary = Path(name)
-            try:
-                with os.fdopen(handle, "wb") as file:
-                    file.write(changed)
-                    file.flush()
-                    os.fsync(file.fileno())
+            with (
+                _staged(self.path.parent, changed, mode) as temporary,
+                _staged(self.path.parent, original, mode) as previous,
+            ):
                 config = self._loaded(temporary)
-                previous = self._backup()
-                previous.unlink(missing_ok=True)
-                # Closed to others from the first byte: the file holds the token.
-                new = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                with os.fdopen(os.open(previous, new, 0o600), "wb") as file:
-                    file.write(original)
-                previous.chmod(mode)
-                temporary.chmod(mode)
                 if self.path.read_bytes() != original:
                     raise StaleConfig("keys.yaml has changed: reload the page and try again")
+                previous.replace(self._backup())
                 temporary.replace(self.path)
                 self._before = (original, self._version(changed))
-            finally:
-                temporary.unlink(missing_ok=True)
         except OSError as error:
             raise ValueError(f"{self.path.name} cannot be written: {error.strerror}") from None
         return config
@@ -899,6 +924,22 @@ class ConfigStore:
     @staticmethod
     def _version(content: bytes) -> str:
         return hashlib.sha256(content).hexdigest()[:16]
+
+
+@contextmanager
+def _staged(directory: Path, content: bytes, mode: int) -> Iterator[Path]:
+    handle, name = tempfile.mkstemp(prefix=".keys-", dir=directory)
+    path = Path(name)
+    try:
+        # mkstemp restricts access until the write has completed.
+        with os.fdopen(handle, "wb") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        path.chmod(mode)
+        yield path
+    finally:
+        path.unlink(missing_ok=True)
 
 
 class _Resolver(VersionedResolver):

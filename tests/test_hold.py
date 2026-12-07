@@ -86,7 +86,7 @@ async def test_a_risky_action_runs_when_held(fake_ha, entity, service, reached):
         r.deck.press_key(0)
         await wait_until(lambda: len(fake_ha.calls) == 1)
         await fake_ha.change(entity, reached)
-        await r.shows(0, "on")
+        await r.shows(0, "neutral" if reached == "opening" else "on")
 
 
 async def test_a_risky_action_is_not_run_by_a_short_tap(fake_ha):

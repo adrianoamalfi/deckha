@@ -1,0 +1,30 @@
+/* Icons of the editor chrome: glyphs of the Material Design Icons font the project
+   ships.
+   Written by release/ui_icons.py from deckha/assets/materialdesignicons.json. */
+@layer base {
+  @font-face { font-family: mdi; src: url(/mdi.ttf); }
+  .icon { font-family: mdi, sans-serif; font-style: normal; font-weight: normal;
+    line-height: 1; display: inline-block; }
+  .icon-close::before { content: "\F0156"; }
+  .icon-chevron-down::before { content: "\F0140"; }
+  .icon-chevron-up::before { content: "\F0143"; }
+  .icon-chevron-left::before { content: "\F0141"; }
+  .icon-chevron-right::before { content: "\F0142"; }
+  .icon-plus::before { content: "\F0415"; }
+  .icon-check::before { content: "\F012C"; }
+  .icon-alert-circle::before { content: "\F0028"; }
+  .icon-information::before { content: "\F02FC"; }
+  .icon-content-copy::before { content: "\F018F"; }
+  .icon-refresh::before { content: "\F0450"; }
+  .icon-cog::before { content: "\F0493"; }
+  .icon-restart::before { content: "\F0709"; }
+  .icon-open-in-new::before { content: "\F03CC"; }
+  .icon-arrow-left::before { content: "\F004D"; }
+  .icon-arrow-right::before { content: "\F0054"; }
+  .icon-delete::before { content: "\F01B4"; }
+  .icon-drag::before { content: "\F01DB"; }
+  .icon-dots-horizontal::before { content: "\F01D8"; }
+  .icon-magnify::before { content: "\F0349"; }
+  .icon-pencil::before { content: "\F03EB"; }
+  .icon-theme-light-dark::before { content: "\F050E"; }
+}

@@ -228,3 +228,14 @@ def test_paused_and_playing_differ_without_colour(renderer):
         for paused in (False, True)
     ]
     assert grey[0].tobytes() != grey[1].tobytes()
+
+
+def test_the_weather_window_has_the_size_of_the_window_and_shows_what_it_is_given(renderer):
+    full = renderer.render_weather(
+        "21°", "Partly cloudy", "mdi:weather-partly-cloudy", "62% · 12 km/h"
+    )
+    bare = renderer.render_weather("", "Exceptional", "mdi:weather-cloudy")
+    assert Image.open(io.BytesIO(full)).size == (458, 196)
+    assert Image.open(io.BytesIO(bare)).size == (458, 196)
+    assert full != bare
+    assert full != renderer.render_weather("22°", "Partly cloudy", "mdi:weather-partly-cloudy")

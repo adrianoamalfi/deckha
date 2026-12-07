@@ -4,7 +4,7 @@ description: What DeckHA refuses to do, and what you have to protect yourself.
 ---
 
 
-Unlocking, alarm panels, opening valves and opening covers of class garage, gate or door are
+Unlocking, disarming or triggering an alarm panel (arming is not guarded), opening valves and opening covers of class garage, gate or door are
 **refused**, unless the control asks for a long press with `hold: true` (see [long press](../keys/#long-press)). This looks only
 at the entity on the control: a scene, script, automation or a cover without a device class can
 still open things, so protect them yourself.

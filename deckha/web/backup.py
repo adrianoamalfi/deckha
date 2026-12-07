@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from urllib.parse import urlsplit
 
 import yaml
@@ -23,7 +24,7 @@ def export(text: str) -> str:
     """The file as written, without its connection settings or any trace of them."""
     lines, newline = _lines(text)
     kept, removed, _ = _without_connection(lines)
-    cleaned = newline.join(kept) + newline
+    cleaned = newline.join(_without_alarm_codes(kept)) + newline
     for secret in _secrets(newline.join(removed)):
         cleaned = secret.sub("***", cleaned)
     return _TOKEN.sub("***", cleaned)
@@ -41,6 +42,7 @@ def merge(chosen: bytes, current: bytes) -> bytes:
         raise ValueError("This is not a text file")
     lines, newline = _lines(text)
     kept, _, place = _without_connection(lines)
+    kept = _without_alarm_codes(kept)
     if not _data(kept):
         raise ValueError(_NO_SETUP)
     try:
@@ -57,6 +59,32 @@ def _lines(text: str) -> tuple[list[str], str]:
     if lines[-1] == "":
         lines.pop()
     return lines, newline
+
+
+def _without_alarm_codes(lines: list[str]) -> list[str]:
+    """Keep normal backups verbatim and remove inline codes from older configurations."""
+    data = _data(lines)
+    seen: set[int] = set()
+
+    def remove(value: object) -> bool:
+        if not isinstance(value, (dict, list)) or id(value) in seen:
+            return False
+        seen.add(id(value))
+        removed = False
+        children: Iterable[object]
+        if isinstance(value, dict):
+            entity = value.get("entity")
+            if isinstance(entity, str) and entity.startswith("alarm_control_panel."):
+                removed = "code" in value
+                value.pop("code", None)
+            children = value.values()
+        else:
+            children = value
+        for child in children:
+            removed = remove(child) or removed
+        return removed
+
+    return yaml.safe_dump(data, sort_keys=False).splitlines() if remove(data) else lines
 
 
 def _data(lines: list[str]) -> dict:

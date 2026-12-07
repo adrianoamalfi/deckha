@@ -240,7 +240,7 @@ def test_the_copy_is_never_open_to_more_people_than_the_file(path, monkeypatch):
     real = Path.chmod
 
     def spy(self, mode, **kwargs):
-        if self.name.endswith(".bak"):
+        if self.name.startswith(".keys-"):
             seen.append(stat.S_IMODE(self.stat().st_mode))
         return real(self, mode, **kwargs)
 
@@ -250,4 +250,5 @@ def test_the_copy_is_never_open_to_more_people_than_the_file(path, monkeypatch):
         save(path, 0, KeyForm(entity="light.desk", label="Again"))
     finally:
         os.umask(previous)
-    assert seen == [0o600]
+    assert seen == [0o600, 0o600]
+    assert stat.S_IMODE(path.with_suffix(".yaml.bak").stat().st_mode) == 0o600

@@ -7,8 +7,11 @@ from deckha.bridge.window import (
     PLAYING,
     VALUES,
     VIEWS,
+    WEATHER,
     Rotation,
+    has_weather,
     now_playing,
+    now_weather,
     reading,
 )
 from deckha.renderer import icons
@@ -22,10 +25,10 @@ def all_but(*missing):
 
 def test_pressing_goes_round_the_views_that_have_something():
     rotation = Rotation()
-    seen = [rotation.current(VIEWS, all_but(PLAYING))]
+    seen = [rotation.current(VIEWS, all_but(PLAYING, WEATHER))]
     for _ in range(3):
-        rotation.press(VIEWS, all_but(PLAYING))
-        seen.append(rotation.current(VIEWS, all_but(PLAYING)))
+        rotation.press(VIEWS, all_but(PLAYING, WEATHER))
+        seen.append(rotation.current(VIEWS, all_but(PLAYING, WEATHER)))
     assert seen == [CLOCK, VALUES, CLOCK, VALUES]
 
 
@@ -39,7 +42,7 @@ def test_a_page_shows_the_view_it_prefers_and_leaving_goes_back():
 
 def test_music_takes_the_window_until_it_stops():
     rotation = Rotation()
-    rotation.press(VIEWS, all_but(PLAYING))  # values
+    rotation.press(VIEWS, all_but(PLAYING, WEATHER))  # values
     rotation.follow(True)
     assert rotation.current(VIEWS, all_but()) == PLAYING
     rotation.follow(False)
@@ -151,3 +154,50 @@ def test_a_view_switched_off_is_not_kept_on_the_window():
     rotation = Rotation()
     rotation.press(VIEWS, all_but(PLAYING))  # values
     assert rotation.current((CLOCK, PLAYING), all_but(PLAYING)) == CLOCK
+
+
+def test_the_weather_is_read_from_the_entity():
+    shown = now_weather(
+        {
+            "state": "partlycloudy",
+            "attributes": {
+                "temperature": 21.4,
+                "humidity": 62,
+                "wind_speed": 12.0,
+                "wind_speed_unit": "km/h",
+            },
+        }
+    )
+    assert shown.temperature == "21.4°"
+    assert shown.condition == "Partly cloudy"
+    assert shown.icon == "mdi:weather-partly-cloudy"
+    assert shown.details == "62% · 12 km/h"
+
+
+def test_the_weather_without_numbers_still_names_the_condition():
+    shown = now_weather({"state": "exceptional", "attributes": {}})
+    assert (shown.temperature, shown.condition, shown.details) == ("", "Exceptional", "")
+    assert icons.known(shown.icon)
+
+
+def test_every_weather_icon_exists():
+    for condition in ("clear-night", "cloudy", "fog", "hail", "lightning", "lightning-rainy",
+                      "partlycloudy", "pouring", "rainy", "snowy", "snowy-rainy", "sunny",
+                      "windy", "windy-variant"):  # fmt: skip
+        assert icons.known(now_weather({"state": condition, "attributes": {}}).icon), condition
+
+
+def test_no_weather_when_the_entity_says_nothing():
+    assert not has_weather(None)
+    assert not has_weather({"state": "unavailable", "attributes": {}})
+    assert not has_weather({"state": "unknown", "attributes": {}})
+    assert has_weather({"state": "sunny", "attributes": {}})
+
+
+def test_pressing_goes_to_the_weather_when_there_is_some():
+    rotation = Rotation()
+    seen = [rotation.current(VIEWS, all_but(PLAYING))]
+    for _ in range(3):
+        rotation.press(VIEWS, all_but(PLAYING))
+        seen.append(rotation.current(VIEWS, all_but(PLAYING)))
+    assert seen == [CLOCK, VALUES, WEATHER, CLOCK]

@@ -19,6 +19,7 @@ _DOMAINS = {
     "number": ("counter", "counter", "cancel"),
     "input_number": ("counter", "counter", "cancel"),
     "cover": ("window-shutter-open", "window-shutter", "cancel"),
+    "alarm_control_panel": ("shield-lock", "shield-off-outline", "cancel"),
     "lock": ("lock-open-variant", "lock", "cancel"),
     "climate": ("thermostat", "thermostat", "cancel"),
     "media_player": ("play-pause", "play-pause", "cancel"),
@@ -85,3 +86,66 @@ def choose(domain: str, view: str, configured: str | None, entity: str | None) -
         return None
     on, off, unavailable = _DOMAINS.get(domain, _FALLBACK)
     return {"off": off, "unavailable": unavailable}.get(view, on)
+
+
+# device class -> (icon when on, icon when off) of what a key only reads
+_READINGS = {
+    "door": ("door-open", "door-closed"),
+    "window": ("window-open", "window-closed"),
+    "garage_door": ("garage-open", "garage"),
+    "opening": ("door-open", "door-closed"),
+    "motion": ("motion-sensor", "motion-sensor-off"),
+    "moving": ("motion-sensor", "motion-sensor-off"),
+    "occupancy": ("home-account", "home-outline"),
+    "presence": ("home-account", "home-outline"),
+    "smoke": ("smoke-detector-variant-alert", "smoke-detector-variant"),
+    "gas": ("gas-cylinder", "gas-cylinder"),
+    "carbon_monoxide": ("molecule-co", "molecule-co"),
+    "moisture": ("water-alert", "water-off"),
+    "problem": ("alert-circle", "check-circle-outline"),
+    "safety": ("shield-alert", "shield-check"),
+    "tamper": ("alert", "shield-check"),
+    "battery": ("battery-alert", "battery"),
+    "connectivity": ("lan-connect", "lan-disconnect"),
+    "lock": ("lock-open-variant", "lock"),
+    "plug": ("power-plug", "power-plug-off"),
+    "vibration": ("vibrate", "vibrate-off"),
+    "cold": ("snowflake", "snowflake-off"),
+    "heat": ("fire", "fire-off"),
+    "temperature": ("thermometer", "thermometer"),
+    "humidity": ("water-percent", "water-percent"),
+    "power": ("flash", "flash"),
+    "energy": ("lightning-bolt", "lightning-bolt"),
+    "illuminance": ("brightness-5", "brightness-5"),
+    "co2": ("molecule-co2", "molecule-co2"),
+    "pressure": ("gauge", "gauge"),
+    "voltage": ("sine-wave", "sine-wave"),
+    "current": ("current-ac", "current-ac"),
+    "signal_strength": ("wifi", "wifi"),
+}
+# a number of the same class is a measure, not an alarm: the icons above are those of a detector
+_MEASURES = {"battery": "battery", "moisture": "water-percent"}
+_READ_DOMAINS = {
+    "binary_sensor": ("checkbox-marked-circle", "checkbox-blank-circle-outline"),
+    "person": ("account", "account-arrow-right"),
+    "device_tracker": ("account", "account-arrow-right"),
+    "select": ("format-list-bulleted", "format-list-bulleted"),
+    "input_select": ("format-list-bulleted", "format-list-bulleted"),
+    "sun": ("white-balance-sunny", "weather-night"),
+    "weather": ("weather-partly-cloudy", "weather-partly-cloudy"),
+}
+
+
+def has_domain_icons(domain: str) -> bool:
+    """Whether the icons of this kind of entity are its own already (a light, a lock…)."""
+    return domain in _DOMAINS
+
+
+def reading_icon(domain: str, device_class: str | None, on: bool) -> str:
+    """The icon of a key that only reads an entity, by what it measures or detects."""
+    if domain == "sensor" and device_class in _MEASURES:
+        return PREFIX + _MEASURES[device_class]
+    pair = (
+        _READINGS.get(device_class or "") or _READ_DOMAINS.get(domain) or ("eye", "eye-off-outline")
+    )
+    return PREFIX + pair[0 if on else 1]

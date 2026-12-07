@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
 from deckha.bridge import actions, activity, commands, knobs, params, window
+from deckha.bridge.codes import AlarmCodes, CodeStoreError
 from deckha.bridge.config import HOME, MOVES, BridgeConfig, KeyBinding, WindowValue
 from deckha.bridge.rest import QUIET_GRACE, PageFollower, Rest, in_hours
 from deckha.ha.client import HAAuthError, HAClient, HAError, HARefusedError
@@ -36,7 +37,7 @@ class Look(NamedTuple):
     label: str = ""
     domain: str = ""
     icon: str | None = None
-    value: int | None = None
+    value: int | str | None = None  # a level in percent, or a word (an alarm's mode)
     gauge: tuple[str, float, bool] | None = None  # instrument keys: value, fraction, active
     held: float = 0.0  # share of a long press already done, for the "hold" view
     opens: bool = False  # the key opens a sub-page
@@ -152,7 +153,7 @@ class _Visit(NamedTuple):
 # Everything the wide window can show; None is the deck's own clock.
 Shown = (
     Panel | CodePanel | Notice | HANotice | window.NowPlaying | window.Readings
-    | window.PageName | KnobsPanel | None
+    | window.NowWeather | window.PageName | KnobsPanel | None
 )  # fmt: skip
 
 
@@ -302,6 +303,7 @@ class DeckBridge:
         self._hues: dict[str, int] = {}  # the last colour each lamp was seen showing
         self._choice_seconds = choice_seconds
         self._gesture: float | None = None  # when the last gesture arrived, until it is drawn
+        self._key_feedback: set[int] = set()
         self._panel_timer: asyncio.TimerHandle | None = None
         self._drawn: dict[int, Look] = {}
         self._overrides: dict[Control, tuple[str, object]] = {}
@@ -854,12 +856,20 @@ class DeckBridge:
         style: str,
         values: tuple[WindowValue, ...],
         player: str,
+        weather: str = "",
     ) -> bytes:
         """The wide window with settings that are not saved. ValueError: why there is none."""
         if view == window.VALUES:
             if not values:
                 raise ValueError("Choose a value to see it")
             return self._window_png(self._readings(values, style))
+        if view == window.WEATHER:
+            if not weather:
+                raise ValueError("Choose a weather entity to see it")
+            state = self.ha.get_state(weather)
+            if not (self.ha.online and window.has_weather(state)):
+                raise ValueError("Home Assistant has no weather for it now")
+            return self._window_png(window.now_weather(state))
         if not player:
             raise ValueError("Choose a media player to see it")
         state = self.ha.get_state(player)
@@ -1020,6 +1030,12 @@ class DeckBridge:
             logger.info("Window: %s", self._rotation.current(settings.views, available))
         self._dirty.set()
 
+    def _weather(self) -> dict | None:
+        settings = self.config.window_settings()
+        if settings is None or not settings.weather:
+            return None
+        return self.ha.get_state(settings.weather)
+
     def _player(self) -> dict | None:
         settings = self.config.window_settings()
         if settings is None or not settings.player:
@@ -1038,6 +1054,8 @@ class DeckBridge:
                 return self.ha.online and window.is_active(self._player())
             if view == window.VALUES:
                 return bool(self.config.values_on(page))
+            if view == window.WEATHER:
+                return self.ha.online and window.has_weather(self._weather())
             return True
 
         return available
@@ -1049,6 +1067,8 @@ class DeckBridge:
             return shown._replace(cover=self._want_cover(state["attributes"].get("entity_picture")))
         if view == window.VALUES:
             return self._readings(self.config.values_on(page), self.config.style_on(page))
+        if view == window.WEATHER:
+            return window.now_weather(self._weather())
         return None
 
     def _want_cover(self, path: object) -> int:
@@ -1278,6 +1298,10 @@ class DeckBridge:
         domain = actions.domain_of(entity_id)
         service = action.get("service") or actions.default_service(domain)
         name = f"{domain}.{service} on {entity_id}"
+        if domain == "alarm_control_panel" and service not in actions.ALARM_SERVICES:
+            logger.warning("Cannot run %s: unsupported alarm service", name)
+            self._show_error(control)
+            return None
         if not self.ha.online:
             logger.warning("Ignored %s: Home Assistant is offline", name)
             return None
@@ -1288,6 +1312,10 @@ class DeckBridge:
         if state is None or state["state"] == "unavailable":
             problem = "entity not found" if state is None else "entity unavailable"
             logger.warning("Cannot run %s: %s", name, problem)
+            self._show_error(control)
+            return None
+        if domain == "alarm_control_panel" and not actions.alarm_supports(service, state):
+            logger.warning("Cannot run %s: the panel does not support this mode", name)
             self._show_error(control)
             return None
         if not held and (reason := actions.risk(domain, service, state)):
@@ -1306,6 +1334,15 @@ class DeckBridge:
         domain = actions.domain_of(entity_id)
         service = action.get("service") or actions.default_service(domain)
         data = {k: v for k, v in action.items() if k not in ("entity", "service")}
+        if domain == "alarm_control_panel" and self.config.directory:
+            try:
+                code = AlarmCodes(self.config.directory).get(entity_id)
+            except CodeStoreError as error:
+                logger.error("Cannot use %s: %s", entity_id, error)
+                self._show_error(control)
+                return
+            if code is not None:
+                data["code"] = code
         self._busy.add(control)
         self._override(control, "pending")
         self._spawn(self._call(control, domain, service, entity_id, data, pressed))
@@ -1337,7 +1374,17 @@ class DeckBridge:
                     await moved.wait()
         except TimeoutError:
             self._busy.discard(control)
-            if accepted and domain in actions.SLOW_REPORTING:
+            state = self.ha.get_state(entity_id)
+            alarm_in_progress = (
+                domain == "alarm_control_panel"
+                and state is not None
+                and self._changes.get(entity_id, 0) != before
+                and (
+                    (service.startswith("alarm_arm_") and state["state"] == "arming")
+                    or (service == "alarm_disarm" and state["state"] == "disarming")
+                )
+            )
+            if accepted and (domain in actions.SLOW_REPORTING or alarm_in_progress):
                 logger.info("Accepted %s, not reported back yet", name)
                 self._override(control, None)
             else:
@@ -1978,11 +2025,12 @@ class DeckBridge:
         if level is None and domain in knobs.NUMBERS:
             return panel._replace(value="—", status=status or "unavailable")
         if level is None:
-            on = actions.is_on(state["state"])
+            view, value = actions.reading(domain, state)
             return panel._replace(
-                value=tokens.word(domain, "on" if on else "off"),
-                active=on,
-                status=status or ("unavailable" if knob.fixed else ""),
+                value=tokens.word(domain, view, value),
+                active=view == "on",
+                status=status
+                or ("unavailable" if knob.fixed else "error" if view == "error" else ""),
             )
         wanted = knob.held if knob.target is None else knob.target
         value = level.value if wanted is None else wanted
@@ -2060,6 +2108,9 @@ class DeckBridge:
             self._overrides[control] = (view, marker)
         else:
             self._overrides.pop(control, None)
+        kind, index, page = control
+        if kind == "key" and page == self.page:
+            self._key_feedback.add(index)
         self._dirty.set()
         return marker
 
@@ -2117,6 +2168,8 @@ class DeckBridge:
         if binding.page:
             return self.move_look(binding)
         action = binding.tap
+        if binding.show:
+            return self._reading(key, binding, page)
         if not action:
             return Look("neutral", binding.label or "", icon=binding.icon)
         entity_id: str = action["entity"]
@@ -2145,6 +2198,47 @@ class DeckBridge:
         brightness = attributes.get("brightness")
         if view == "on" and domain == "light" and isinstance(brightness, (int, float)):
             value = max(1, round(brightness / 255 * 100))
+        if (
+            state
+            and view in ("on", "off")
+            and (domain == "alarm_control_panel" or domain in actions.PHYSICAL_STATES)
+        ):
+            view, value = actions.reading(domain, state)
+        return Look(view, label, domain, icon, value)
+
+    def _reading(self, key: int, binding: KeyBinding, page: str) -> Look:
+        """A key that shows an entity of its own, whatever pressing it does."""
+        entity_id = str(binding.show)
+        domain = actions.domain_of(entity_id)
+        state = self.ha.get_state(entity_id)
+        attributes = state.get("attributes", {}) if state else {}
+        label = binding.label
+        if label is None:
+            label = str(attributes.get("friendly_name") or entity_id.split(".", 1)[1])
+        pending = self._overrides.get(("key", key, page))
+        value: int | str | None = None
+        if not self.ha.online:
+            view = "offline"
+        elif pending:
+            view = pending[0]
+        elif state is None:
+            view = "starting" if self.ha.starting else "missing"
+        elif state["state"] in ("unavailable", "unknown"):
+            view = "unavailable"
+        else:
+            view, value = actions.reading(domain, state)
+        if view == "hold":
+            return Look(view, label, domain, held=self._progress[("key", key, page)])
+        icon = binding.icon or icons.known(attributes.get("icon"))
+        if (
+            not icon
+            and view in ("on", "off", "neutral", "error")
+            and not icons.has_domain_icons(domain)
+        ):
+            on = view != "off"  # a value is neither: it is not drawn as switched off
+            if domain == "sun":
+                on = state["state"] == "above_horizon"
+            icon = icons.reading_icon(domain, attributes.get("device_class"), on)
         return Look(view, label, domain, icon, value)
 
     def move_look(self, binding: KeyBinding) -> Look:
@@ -2227,7 +2321,7 @@ class DeckBridge:
             return "unavailable"
         if not show:
             return "neutral"
-        return "on" if actions.is_on(value) else "off"
+        return "on" if actions.is_on(value, domain) else "off"
 
     def _render(self, look: Look) -> bytes:
         with self._render_lock:
@@ -2320,6 +2414,8 @@ class DeckBridge:
                 return self.renderer.render_playing(**shown._replace(cover=cover)._asdict())
             if isinstance(shown, window.Readings):
                 return self.renderer.render_values(shown.rows, shown.style)
+            if isinstance(shown, window.NowWeather):
+                return self.renderer.render_weather(**shown._asdict())
             if isinstance(shown, KnobsPanel):
                 return self.renderer.render_knobs(**shown._asdict())
             if isinstance(shown, window.PageName):
@@ -2363,6 +2459,7 @@ class DeckBridge:
 
     async def _draw_changes(self) -> None:
         gesture, self._gesture = self._gesture, None
+        feedback, self._key_feedback = self._key_feedback, set()
 
         def drawn() -> None:
             nonlocal gesture
@@ -2385,6 +2482,9 @@ class DeckBridge:
             return
         turns, config = self._turns, self.config
         keys = config.keys_on(self.page)
+        priority = feedback | {
+            index for kind, index, page in self._overrides if kind == "key" and page == self.page
+        }
         for key in [key for key in self._drawn if key not in keys]:
             if not self.deck.connected:
                 return
@@ -2395,10 +2495,16 @@ class DeckBridge:
                 continue
             del self._drawn[key]
             self.views.pop(key, None)
-        for key, binding in keys.items():
+        ordered = sorted(keys, key=lambda key: (key not in priority, keys[key].tap is None))
+        for key in ordered:
             if not self.deck.connected or turns != self._turns:
                 return  # a page change redraws everything
-            look = self._look(key, binding)
+            if self._gesture is not None or self._key_feedback:
+                # Restart at the input or its confirmation before drawing more readings.
+                self._key_feedback.update(feedback)
+                self._dirty.set()
+                return
+            look = self._look(key, keys[key])
             if self._drawn.get(key) == look:
                 continue
             try:

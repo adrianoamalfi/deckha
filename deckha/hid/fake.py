@@ -20,6 +20,9 @@ class FakeDeck(EventEmitter):
     def silence(self) -> float:
         return self.silent_for
 
+    def available(self) -> bool:
+        return True
+
     def open(self) -> dict:
         self.connected = True
         return {"model": "fake"}

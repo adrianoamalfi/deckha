@@ -83,6 +83,10 @@ class DeckDevice(EventEmitter):
             return 0.0
         return time.monotonic() - self._beat
 
+    def available(self) -> bool:
+        """Whether a D200X with the protocol interface is on USB now."""
+        return any(i.interface == PROTOCOL_INTERFACE for i in (self._find or find_decks)())
+
     def open(self) -> dict:
         interfaces = (self._find or find_decks)()
         path = next((i.path for i in interfaces if i.interface == PROTOCOL_INTERFACE), None)

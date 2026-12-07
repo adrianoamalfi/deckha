@@ -40,7 +40,7 @@ def lit(entity_id: str, state: dict | None) -> bool:
         except ValueError:
             return False
         return math.isfinite(amount) and amount > 0
-    return value != "disarmed" and actions.is_on(value)
+    return actions.is_on(value, domain)
 
 
 def watched(config: BridgeConfig, page: str) -> set[str]:
@@ -61,6 +61,11 @@ def watched(config: BridgeConfig, page: str) -> set[str]:
             if binding.page:
                 if config.is_sub(binding.page):
                     waiting.append(binding.page)
-            elif binding.tap and actions.domain_of(binding.tap["entity"]) in AUTOMATIC:
-                found.add(binding.tap["entity"])
+            else:
+                entities = (binding.show, binding.tap["entity"] if binding.tap else None)
+                found.update(
+                    entity
+                    for entity in entities
+                    if entity and actions.domain_of(entity) in AUTOMATIC
+                )
     return found

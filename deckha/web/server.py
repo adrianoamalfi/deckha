@@ -10,6 +10,8 @@ import asyncio
 import ipaddress
 import logging
 import math
+import os
+import time
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
@@ -18,8 +20,9 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from deckha import report
+from deckha import __version__, report, system, update
 from deckha.bridge import actions, activity, knobs, params
+from deckha.bridge.codes import AlarmCodes, CodeStoreError
 from deckha.bridge.config import (
     HOME,
     TOKEN_PLACEHOLDER,
@@ -28,7 +31,16 @@ from deckha.bridge.config import (
     WindowValue,
 )
 from deckha.bridge.core import DeckBridge
-from deckha.bridge.window import CLOCK, PLAYING, VALUES, VIEWS, NowPlaying, Readings
+from deckha.bridge.window import (
+    CLOCK,
+    PLAYING,
+    VALUES,
+    VIEWS,
+    WEATHER,
+    NowPlaying,
+    NowWeather,
+    Readings,
+)
 from deckha.ha.client import HAAuthError, HAUnavailableError, fetch_states
 from deckha.hid.layout import BUTTONS, DIALS, LCD_KEYS
 from deckha.renderer import icons
@@ -58,6 +70,12 @@ _FILES = {
     "/inter.ttf": (icons.ASSETS / "Inter.ttf", "font/ttf"),
     "/mdi.ttf": (icons.FONT_FILE, "font/ttf"),
 }
+_UI_TYPES = {
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".json": "application/json",
+}
 _OPEN = ("/api/session", "/api/pair/request", "/api/pair", "/api/signout")
 _LOCAL_NAMES = (".local", ".lan", ".home", ".home.arpa", ".internal")
 _POLICY = (
@@ -75,6 +93,7 @@ _READ_ONLY = frozenset(
      "schedule", "select", "sensor", "sun", "weather"}
 )  # fmt: skip
 _ICON_LIMIT = 48
+_CODE_NOT_WRITTEN = "The code could not be written on the Raspberry Pi"
 
 
 class WebEditor:
@@ -94,11 +113,14 @@ class WebEditor:
         self.host = host
         self.port = port
         self._saving = asyncio.Lock()
+        self._saving_code = asyncio.Lock()
         self._clip: Clip | None = None  # what was copied, until the daemon restarts
         # Home Assistant bans addresses that keep presenting bad tokens.
         self._connection_pause = connection_pause
         self._next_test = 0.0
         self.memory = memory  # the log, for the diagnostics
+        self.updates = update.Updates(__version__)
+        self.on_restart: Callable[[], None] | None = None  # stops the service, set by the daemon
         self._runner: web.AppRunner | None = None
 
     async def start(self) -> bool:
@@ -125,6 +147,10 @@ class WebEditor:
         app = web.Application(middlewares=[self._guard], client_max_size=16 * 1024)
         for url in _FILES:
             app.router.add_get(url, self._file)
+        app.router.add_get(r"/ui/{name:[A-Za-z0-9_.-]+}", self._component_file)
+        app.router.add_get(r"/vendor/{name:[A-Za-z0-9_.-]+}", self._component_file)
+        if os.environ.get("DECKHA_CATALOG") == "1":  # the living catalog, for development
+            app.router.add_get("/catalog", self._catalog)
         app.router.add_get("/api/session", self._session)
         app.router.add_post("/api/pair/request", self._request_code)
         app.router.add_post("/api/pair", self._pair)
@@ -147,6 +173,12 @@ class WebEditor:
         app.router.add_put("/api/window", self._save_window)
         app.router.add_post("/api/window/preview", self._preview_window)
         app.router.add_post("/api/undo", self._undo)
+        app.router.add_put(
+            r"/api/alarm-codes/{entity:alarm_control_panel\.[a-z0-9_]{1,100}}", self._set_code
+        )
+        app.router.add_delete(
+            r"/api/alarm-codes/{entity:alarm_control_panel\.[a-z0-9_]{1,100}}", self._clear_code
+        )
         app.router.add_put("/api/brightness", self._brightness)
         app.router.add_put("/api/behaviour", self._behaviour)
         app.router.add_put("/api/connection", self._connection)
@@ -154,6 +186,10 @@ class WebEditor:
         app.router.add_post("/api/restore/check", self._check_restore)
         app.router.add_post("/api/restore", self._restore)
         app.router.add_get("/api/diagnostics", self._diagnostics)
+        app.router.add_get("/api/system", self._system)
+        app.router.add_get("/api/log", self._log)
+        app.router.add_get("/api/update", self._update)
+        app.router.add_post("/api/restart", self._restart)
         app.router.add_post("/api/move", self._move)
         app.router.add_post("/api/copy", self._copy)
         app.router.add_post("/api/paste", self._paste)
@@ -191,6 +227,18 @@ class WebEditor:
     async def _file(self, request: web.Request) -> web.StreamResponse:
         path, kind = _FILES[request.path]
         return web.FileResponse(path, headers={"Content-Type": kind})
+
+    async def _component_file(self, request: web.Request) -> web.StreamResponse:
+        """The files of the design system: components, tokens and the libraries they use."""
+        folder = request.path.split("/")[1]
+        path = _STATIC / folder / request.match_info["name"]
+        kind = _UI_TYPES.get(path.suffix)
+        if kind is None or not path.is_file():
+            raise web.HTTPNotFound
+        return web.FileResponse(path, headers={"Content-Type": kind})
+
+    async def _catalog(self, request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(_STATIC / "ui/catalog.html", headers={"Content-Type": "text/html"})
 
     # --- signing in ---
 
@@ -308,11 +356,14 @@ class WebEditor:
         look = None
         if page == HOME or page in running.pages:
             look = self.bridge.window_look(page)
-        shows = {NowPlaying: "playing", Readings: "values"}.get(type(look), CLOCK)
+        shows = {NowPlaying: "playing", Readings: "values", NowWeather: "weather"}.get(
+            type(look), CLOCK
+        )
         return {
             "on": settings is not None,
             "views": list(settings.views if settings else VIEWS),
             "player": (settings and settings.player) or "",
+            "weather": (settings and settings.weather) or "",
             "preferred": config.window_on(page) or "",
             "own": page == HOME or config.pages[page].values is not None,
             "values": [
@@ -389,6 +440,13 @@ class WebEditor:
     async def _entities(self, request: web.Request) -> web.Response:
         """What can be acted on; with ?read=1, also what can only be read."""
         wanted = _DOMAINS | _READ_ONLY if request.query.get("read") else _DOMAINS
+        codes = AlarmCodes(self.store.path.parent)
+        try:
+            stored_codes = await asyncio.to_thread(codes.read)
+            code_error = None
+        except CodeStoreError as error:
+            stored_codes = {}
+            code_error = str(error)
         found = []
         for state in self.bridge.ha.states():
             entity_id = state["entity_id"]
@@ -407,11 +465,22 @@ class WebEditor:
                 }
                 for service, text in actions.offered(domain, state)
             ]
+            code = None
+            if domain == "alarm_control_panel":
+                format_ = state.get("attributes", {}).get("code_format")
+                code = {
+                    "needed": bool(format_),
+                    "format": format_ if isinstance(format_, str) else None,
+                    "set": entity_id in stored_codes,
+                    **({"error": code_error} if code_error else {}),
+                }
             found.append(
                 {
+                    "code": code,
                     "id": entity_id,
                     "name": str(name or ""),
                     "domain": domain,
+                    "actionable": domain in _DOMAINS,
                     "risk": reason,
                     "actions": offered,
                     "knobs": list(params.offered(domain, state))
@@ -465,11 +534,11 @@ class WebEditor:
         body = await _body(request)
         try:
             view = body.get("view")
-            if view not in (PLAYING, VALUES):
-                raise ValueError("view: use playing or values")
-            player = body.get("player", "")
-            if not isinstance(player, str):
-                raise ValueError("player: missing or of the wrong kind")
+            if view not in (PLAYING, VALUES, WEATHER):
+                raise ValueError("view: use playing, values or weather")
+            player, weather = body.get("player", ""), body.get("weather", "")
+            if not isinstance(player, str) or not isinstance(weather, str):
+                raise ValueError("player and weather: missing or of the wrong kind")
             values, style = body.get("values"), body.get("style", "")
             if not isinstance(values, (list, type(None))):
                 raise ValueError("values: missing or of the wrong kind")
@@ -495,7 +564,7 @@ class WebEditor:
             )
         try:
             picture = self.bridge.window_preview(
-                view, style or config.style_on(HOME), chosen, player
+                view, style or config.style_on(HOME), chosen, player, weather
             )
         except ValueError as why:
             return _problem(404, str(why))
@@ -531,6 +600,40 @@ class WebEditor:
         # Replacing many names takes a Pi a while: the deck must not wait for it.
         text = await asyncio.to_thread(report.build, self.bridge, self.store.path, self.memory)
         return _download(f"deckha-diagnostics-{date.today()}.txt", text)
+
+    # --- the host ---
+
+    @property
+    def can_restart(self) -> bool:
+        """Only under systemd: it starts the service again when it stops. Alone, it would end."""
+        return self.on_restart is not None and "INVOCATION_ID" in os.environ
+
+    async def _system(self, request: web.Request) -> web.Response:
+        found = await asyncio.to_thread(system.status, "/", ["/", str(self.store.path.parent)])
+        found["service"] = {
+            "version": __version__,
+            "running": int(time.monotonic() - self.bridge.started),
+            "canRestart": self.can_restart,
+        }
+        return web.json_response(found)
+
+    async def _update(self, request: web.Request) -> web.Response:
+        return web.json_response(await self.updates.check(request.query.get("force") == "1"))
+
+    async def _log(self, request: web.Request) -> web.Response:
+        lines = self.memory.lines() if self.memory else []
+        try:
+            count = min(max(int(request.query.get("lines", "200")), 1), report.LINES)
+        except ValueError:
+            return _problem(400, "lines: not a number")
+        return web.json_response({"lines": lines[-count:], "kept": len(lines)})
+
+    async def _restart(self, request: web.Request) -> web.Response:
+        if not self.can_restart:
+            return _problem(409, "DeckHA is not run by the system service here: restart it by hand")
+        logger.info("Restart asked from the editor")
+        asyncio.get_running_loop().call_later(0.5, self.on_restart)  # after the answer is out
+        return web.json_response({"restarting": True}, status=202)
 
     # --- changing ---
 
@@ -704,6 +807,31 @@ class WebEditor:
         save, version = self.store.save_window, body.get("version")
         return await self._write(save, (form,), version, "window saved", page=page, values=values)
 
+    async def _set_code(self, request: web.Request) -> web.Response:
+        """Keep the code of an alarm panel. It is never sent back: only whether there is one."""
+        body = await _body(request)
+        code = body.get("code")
+        if not isinstance(code, str):
+            return _problem(400, "code: write the code of the alarm panel")
+        try:
+            async with self._saving_code:
+                codes = AlarmCodes(self.store.path.parent)
+                await asyncio.to_thread(codes.set, request.match_info["entity"], code)
+        except ValueError as error:
+            return _problem(400, str(error))
+        except OSError:
+            return _problem(500, _CODE_NOT_WRITTEN)
+        return web.json_response({"ok": True, "set": True, "message": "alarm code saved"})
+
+    async def _clear_code(self, request: web.Request) -> web.Response:
+        try:
+            async with self._saving_code:
+                codes = AlarmCodes(self.store.path.parent)
+                await asyncio.to_thread(codes.clear, request.match_info["entity"])
+        except OSError:
+            return _problem(500, _CODE_NOT_WRITTEN)
+        return web.json_response({"ok": True, "set": False, "message": "alarm code removed"})
+
     async def _brightness(self, request: web.Request) -> web.Response:
         body = await _body(request)
         level = body.get("brightness")
@@ -863,6 +991,7 @@ def _described(binding: KeyBinding | None) -> dict | None:
     return {
         "entity": tap.get("entity", ""),
         "service": tap.get("service"),
+        "show": binding.show or "",
         "page": binding.page or "",
         "label": binding.label or "",
         **_icon(binding),
@@ -890,6 +1019,7 @@ def _form(body: dict) -> KeyForm:
         adjust=body.get("adjust"),
         knobs=body.get("knobs"),
         activate=body.get("activate"),
+        show=body.get("show"),
     )
     if isinstance(form.knobs, dict) and not all(
         index in _KNOB_NUMBERS and isinstance(param, str) for index, param in form.knobs.items()
@@ -900,10 +1030,10 @@ def _form(body: dict) -> KeyForm:
     _checked(
         form, entity=str, label=str, icon=optional, style=str, hold=bool, service=optional,
         page=str, hide=parts, order=parts, adjust=optional, knobs=(dict, type(None)),
-        activate=optional,
+        activate=optional, show=optional,
     )  # fmt: skip
-    if not (form.entity or form.page):
-        raise ValueError("Choose an entity or a page")
+    if not (form.entity or form.page or form.show):
+        raise ValueError("Choose an entity to show, an action, or a page")
     return form
 
 
@@ -977,11 +1107,13 @@ def _dial_form(body: dict) -> DialForm:
 
 def _window_forms(body: dict) -> tuple[WindowForm, str, ValuesForm]:
     views, player = body.get("views"), body.get("player", "")
+    weather = body.get("weather", "")
     values, preferred = body.get("values"), body.get("preferred", "")
     style = body.get("style")
     for name, value, kinds in (
         ("views", views, list),
         ("player", player, str),
+        ("weather", weather, str),
         ("preferred", preferred, str),
         ("values", values, (list, type(None))),
         ("style", style, (str, type(None))),
@@ -990,7 +1122,7 @@ def _window_forms(body: dict) -> tuple[WindowForm, str, ValuesForm]:
             raise ValueError(f"{name}: missing or of the wrong kind")
     if not all(isinstance(view, str) for view in views):
         raise ValueError("views: missing or of the wrong kind")
-    forms = WindowForm(views, player), ValuesForm(values, preferred, style)
+    forms = WindowForm(views, player, weather), ValuesForm(values, preferred, style)
     for form in forms:
         form.check()
     return forms[0], _page(body.get("page")), forms[1]

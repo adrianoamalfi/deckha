@@ -170,6 +170,9 @@ async def test_values_left_to_the_first_page_are_taken_from_it(site):
         (values_form(style="pie"), 400, "style"),
         (values_form(values="x"), 400, "values"),
         (values_form(player=3), 400, "player"),
+        (values_form(view="weather"), 404, "Choose a weather"),
+        (values_form(view="weather", weather="weather.home"), 404, "no weather"),
+        (values_form(weather=3), 400, "weather"),
     ],
 )
 async def test_a_window_with_nothing_to_draw_says_why(site, form, status, words):
@@ -190,3 +193,21 @@ async def test_a_change_that_changes_nothing_leaves_nothing_to_undo(site):
         assert status == 200
         status, _ = await do(s, "/api/undo", {})
         assert status == 409
+
+
+async def test_the_weather_is_previewed_before_saving(site, fake_ha):
+    async with site as s:
+        await s.sign_in()
+        fake_ha.states["weather.home"] = {
+            "entity_id": "weather.home",
+            "state": "sunny",
+            "attributes": {"temperature": 19, "humidity": 55},
+        }
+        await fake_ha.push(fake_ha.states["weather.home"])
+        before = s.path.read_text()
+        status, body, _ = await picture(
+            s, "/api/window/preview", values_form(view="weather", weather="weather.home")
+        )
+        assert status == 200
+        assert Image.open(io.BytesIO(body)).size == (458, 196)
+        assert s.path.read_text() == before

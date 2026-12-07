@@ -149,7 +149,7 @@ async def test_the_whole_file_says_how_things_are_and_nothing_private(tmp_path, 
     for hidden in (TOKEN, "Anna", "light.desk", "127.0.0.1"):
         assert hidden not in text
     for told in (
-        "DeckHA 0.2.0",
+        "DeckHA 0.3.0",
         "Raspberry Pi 3 Model B Rev 1.2",
         "Debian GNU/Linux 13",
         "Under-voltage: reported",

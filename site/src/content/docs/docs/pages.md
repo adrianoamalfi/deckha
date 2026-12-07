@@ -31,7 +31,7 @@ pages:
 
 <figure class="wide"><img class="screen" src="/deckha/deck/board-lamps.png" alt="A sub-page: a Back key and three lamps that are on" width="1100" height="672" loading="lazy" /><figcaption>A sub-page of lamps, with Back as its first key.</figcaption></figure>
 
-<figure class="wide"><a href="/deckha/editor/pages.webp" title="Open the full picture"><img class="shot" src="/deckha/editor/pages.webp" alt="The menu of a page in the web editor: rename or remove, move left, move right, duplicate" width="2560" height="1720" loading="lazy" /></a><figcaption>The menu of a page in the web editor.</figcaption></figure>
+<figure class="wide"><a href="/deckha/editor/pages.webp" title="Open the full picture"><img class="shot" src="/deckha/editor/pages.webp" alt="Page settings in the editor, showing the page name, icon and activity dot options" width="2560" height="1720" loading="lazy" /></a><figcaption>Page settings in the editor.</figcaption></figure>
 
 - `next` and `previous` go round the pages in the order of the file; sub-pages are not part of
   the round.

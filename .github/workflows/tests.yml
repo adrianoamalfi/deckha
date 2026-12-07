@@ -26,6 +26,7 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
+      - run: mypy
       - run: pytest -q
 
   scripts:
@@ -37,3 +38,23 @@ jobs:
           node-version: 24
       - run: shellcheck install.sh systemd/*.sh
       - run: node --check deckha/web/static/app.js
+
+  gui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: pip install -e ".[dev]"
+      - run: npm ci --prefix tools/gui
+      - run: npm run check --prefix tools/gui
+      - run: python site/scripts/check_catalog.py
+        env:
+          CHROME: google-chrome
+          PYTHONPATH: .:tests

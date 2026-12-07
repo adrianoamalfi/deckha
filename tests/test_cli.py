@@ -1,4 +1,6 @@
 import asyncio
+import os
+import signal
 import threading
 
 import pytest
@@ -25,7 +27,7 @@ def run(monkeypatch, *args: str) -> int:
 
 def test_version(monkeypatch, capsys):
     assert run(monkeypatch, "--version") == 0
-    assert "deckha 0.2.0" in capsys.readouterr().out
+    assert "deckha 0.3.0" in capsys.readouterr().out
 
 
 def test_missing_config_exits_1(monkeypatch, capsys, tmp_path):
@@ -33,16 +35,56 @@ def test_missing_config_exits_1(monkeypatch, capsys, tmp_path):
     assert "config file not found" in capsys.readouterr().err
 
 
-def test_running_without_a_deck_exits_2_with_explanation(monkeypatch, capsys, tmp_path):
+def test_running_without_a_deck_waits_and_stops_on_sigterm(monkeypatch, caplog, tmp_path):
     path = tmp_path / "keys.yaml"
     path.write_text(CONFIG)
     monkeypatch.setattr("deckha.hid.device.find_decks", lambda: [])
+    monkeypatch.setattr(cli, "_DECK_POLL_SECONDS", 0.05)
+    timer = threading.Timer(0.4, os.kill, (os.getpid(), signal.SIGTERM))
+    timer.start()
+    try:
+        with caplog.at_level("INFO", logger="deckha.cli"):
+            assert run(monkeypatch, "-c", str(path)) == 0
+    finally:
+        timer.cancel()
 
-    assert run(monkeypatch, "-c", str(path)) == 2
+    messages = [r.getMessage() for r in caplog.records if r.name == "deckha.cli"]
+    assert messages == ["No D200X found on USB: waiting for it to be connected"]  # said once
+    assert "secret-token-value" not in caplog.text
 
-    err = capsys.readouterr().err
-    assert "No D200X found" in err
-    assert "secret-token-value" not in err
+
+class _Deck:
+    """A deck that shows up after a number of looks."""
+
+    def __init__(self, after: int):
+        self.looks = 0
+        self.after = after
+
+    def available(self) -> bool:
+        self.looks += 1
+        return self.looks > self.after
+
+
+async def test_wait_for_deck_returns_at_once_when_it_is_there(caplog):
+    with caplog.at_level("INFO", logger="deckha.cli"):
+        assert await cli._wait_for_deck(_Deck(0), asyncio.Event(), poll=0.01) is True
+    assert caplog.records == []
+
+
+async def test_wait_for_deck_says_so_once_and_again_when_it_arrives(caplog):
+    deck = _Deck(after=3)
+    with caplog.at_level("INFO", logger="deckha.cli"):
+        assert await cli._wait_for_deck(deck, asyncio.Event(), poll=0.01) is True
+    assert [r.getMessage() for r in caplog.records] == [
+        "No D200X found on USB: waiting for it to be connected",
+        "D200X found on USB",
+    ]
+
+
+async def test_wait_for_deck_gives_up_when_stopped():
+    stop = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.05, stop.set)
+    assert await cli._wait_for_deck(_Deck(after=10_000), stop, poll=0.01) is False
 
 
 def test_detect_lists_interfaces_without_config(monkeypatch, capsys):

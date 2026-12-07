@@ -126,12 +126,13 @@ class HAClient:
             raise HAUnavailableError("Home Assistant is not connected.")
         body = {"entity_id": entity_id, **(data or {})}
         url = f"{self.url}/api/services/{domain}/{service}"
-        async with self._session.post(url, json=body) as response:
+        async with self._session.post(url, json=body, allow_redirects=False) as response:
             if response.status == 401:
                 raise HAAuthError
-            if response.status >= 400:
+            if not 200 <= response.status < 300:
                 text = f"{domain}.{service} failed with HTTP {response.status}"
-                if reason := await self._reason(response):
+                # A refusal may echo part of a code or a transformed version of it.
+                if "code" not in body and (reason := await self._reason(response)):
                     text += f": {reason}"
                 raise HARefusedError(text, response.status)
 

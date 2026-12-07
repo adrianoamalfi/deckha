@@ -9,8 +9,8 @@ from typing import Any, NamedTuple
 from deckha.bridge import actions
 from deckha.renderer import icons, tokens
 
-CLOCK, PLAYING, VALUES = "clock", "playing", "values"
-VIEWS = (CLOCK, PLAYING, VALUES)
+CLOCK, PLAYING, VALUES, WEATHER = "clock", "playing", "values", "weather"
+VIEWS = (CLOCK, PLAYING, VALUES, WEATHER)
 MAX_VALUES = 3
 STYLES = ("numbers", "arcs", "bars", "big")  # of the chosen values
 _PERCENT = (0.0, 100.0)
@@ -73,6 +73,15 @@ class Readings(NamedTuple):
     style: str = STYLES[0]
 
 
+class NowWeather(NamedTuple):
+    """The weather entity the "weather" view shows."""
+
+    temperature: str  # "21°"; empty when the entity gives none
+    condition: str  # "Partly cloudy"
+    icon: str
+    details: str = ""  # humidity and wind, when the entity gives them
+
+
 class PageName(NamedTuple):
     title: str
     position: int | None  # in the round of next and previous; None: a sub-page
@@ -124,6 +133,48 @@ class Rotation:
         self.chosen = round_[after % len(round_)]
         self._preferred = None
         self._music = False
+
+
+_CONDITIONS = {
+    "clear-night": "Clear night",
+    "lightning": "Thunderstorm",
+    "lightning-rainy": "Thunder and rain",
+    "partlycloudy": "Partly cloudy",
+    "pouring": "Pouring rain",
+    "rainy": "Rain",
+    "snowy": "Snow",
+    "snowy-rainy": "Sleet",
+    "windy-variant": "Windy and cloudy",
+}
+
+
+def has_weather(state: dict | None) -> bool:
+    return bool(state) and state["state"] not in ("unavailable", "unknown")
+
+
+def now_weather(state: dict) -> NowWeather:
+    """The weather as the entity reports it now. A forecast needs a service call: not read."""
+    attributes = state.get("attributes", {})
+    condition = state["state"]
+    temperature = _number(attributes.get("temperature"))
+    unit = attributes.get("temperature_unit")
+    temperature_unit = unit if unit in ("°C", "°F") else "°"
+    humidity = _number(attributes.get("humidity"))
+    wind = _number(attributes.get("wind_speed"))
+    details = []
+    if humidity is not None:
+        details.append(f"{_rounded(humidity)}%")
+    if wind is not None:
+        unit = attributes.get("wind_speed_unit")
+        details.append(
+            f"{_rounded(wind)} {unit}" if isinstance(unit, str) and unit else _rounded(wind)
+        )
+    return NowWeather(
+        f"{_rounded(temperature)}{temperature_unit}" if temperature is not None else "",
+        _CONDITIONS.get(condition) or condition.replace("-", " ").replace("_", " ").capitalize(),
+        _WEATHER_ICONS.get(condition, "mdi:weather-cloudy"),
+        " · ".join(details),
+    )
 
 
 def is_active(state: dict | None) -> bool:

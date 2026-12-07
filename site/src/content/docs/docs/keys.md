@@ -55,8 +55,8 @@ Hiding the state removes `ON`, `OFF` and percentages. Warnings such as `OFFLINE`
 
 A key with `style: gauge` shows the level of its entity (brightness, volume, target temperature,
 cover position) with a bar, follows the knob bound to the same entity and runs the default action
-when pressed. From the next release also fan speed, numbers (always drawn this way) and, with
-`adjust: color_temp`, the colour temperature of a lamp:
+when pressed. The display also supports fan speed, Home Assistant numbers and, with
+`adjust: color_temp`, a lamp’s colour temperature.
 
 ```yaml
 keys:
@@ -68,6 +68,48 @@ Entities without a level, errors and offline states look like on any other key.
 <div class="pictures">
 <figure><img class="screen" src="/deckha/deck/part-gauge.png" alt="A level key reading 70% with a bar" width="140" height="140" loading="lazy" /><figcaption>A light as a level key.</figcaption></figure>
 </div>
+
+## Show one entity, press another
+
+```yaml
+keys:
+  0_0: {show: "binary_sensor.front_door", tap: {entity: "light.hall", service: turn_on}, label: "Door"}
+  0_1: {show: "sensor.living_room_temperature"}
+```
+
+`show` is the entity the key draws; `tap` is what pressing does, on the same entity or on another.
+Without `show` the key draws the entity it acts on, as before. Without `tap` the key only shows
+and pressing it does nothing. A key that shows a page (`page:`) cannot also show an entity.
+
+What a key says depends on the kind of entity. A door, window or garage sensor says OPEN or CLOSED;
+a motion sensor MOTION or CLEAR; other detectors say what they detect (WET, SMOKE, LOW for a battery…).
+A person says HOME or AWAY. A sensor, number or input number says its value with the unit (21.5°C,
+230 W). A select says its option. The key is lit when something wants attention (open, moving, wet) and
+dark otherwise; a plain reading is not lit. The icon follows what is detected or measured, unless the
+key has its own.
+
+## Alarm panels
+
+```yaml
+keys:
+  0_0: {tap: {entity: "alarm_control_panel.house", service: alarm_arm_home}, label: "Home"}
+  0_1: {tap: {entity: "alarm_control_panel.house", service: alarm_arm_night}, label: "Night"}
+  0_2: {tap: {entity: "alarm_control_panel.house", service: alarm_disarm}, hold: true, label: "Disarm"}
+```
+
+An alarm panel key can arm away (the default), home, night, vacation or with bypass, disarm, or
+trigger. The key shows the mode the panel is in: HOME, AWAY, NIGHT, VACATION, BYPASS, ARMING,
+DISARMING or DISARMED, and goes red with ALARM when it is triggered. Disarming and triggering need a
+[long press](#long-press); the editor chooses it for you.
+
+Set the panel's code in the key's form or under **Settings → Home Assistant → Alarm codes**. The
+same code applies to keys, buttons and knobs that act on that panel. DeckHA stores it in
+`alarm-codes.json` beside `keys.yaml`, with owner-only permissions. Downloaded backups and
+diagnostics omit codes. After restoring to a new host, enter each code again.
+
+If you previously wrote a code inside an action in YAML, save it in the editor and remove the
+inline field. A code set in the editor takes precedence. Remove older copies of the configuration
+that still contain the inline value.
 
 ## Long press
 

@@ -61,7 +61,9 @@ def test_any_word_about_the_window_puts_it_to_use(tmp_path, body):
     ("body", "said"),
     [
         ("window: {views: []}\n", "window.views"),
-        ("window: {views: [clock, weather]}\n", "window.views"),
+        ("window: {views: [clock, calendar]}\n", "window.views"),
+        ("window: {weather: light.desk}\n", "window.weather"),
+        ("window: {weather: sensor.outside}\n", "window.weather"),
         ("window: {views: [clock, clock]}\n", "once"),
         ("window: {player: light.desk}\n", "window.player"),
         ("window: {view: [clock]}\n", "did you mean views"),
@@ -76,3 +78,9 @@ def test_any_word_about_the_window_puts_it_to_use(tmp_path, body):
 def test_mistakes_about_the_window_are_explained(tmp_path, body, said):
     with pytest.raises(ValueError, match=said):
         load(tmp_path, body)
+
+
+def test_a_weather_entity_is_kept(tmp_path):
+    settings = load(tmp_path, "window: {weather: weather.home}\n").window_settings()
+    assert settings.weather == "weather.home"
+    assert load(tmp_path, "window: {views: [weather]}\n").window_settings().views == ("weather",)

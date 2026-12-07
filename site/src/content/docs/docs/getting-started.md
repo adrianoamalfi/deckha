@@ -4,7 +4,7 @@ description: What you need and how to install DeckHA on a Raspberry Pi.
 ---
 
 
-**Current release: v0.2.0 Alpha.** These instructions install the published release tag, not the
+**Current release: v0.3.0 Alpha.** These instructions install the published release tag, not the
 development branch. Releases and source code are [on GitHub](https://github.com/adrianoamalfi/deckha).
 
 ## What you need
@@ -32,7 +32,7 @@ sudo apt update && sudo apt install -y git
 ```
 
 ```bash
-git clone --branch v0.2.0 --depth 1 https://github.com/adrianoamalfi/deckha.git
+git clone --branch v0.3.0 --depth 1 https://github.com/adrianoamalfi/deckha.git
 cd deckha
 sudo ./install.sh
 ```
@@ -84,13 +84,32 @@ release as under [Install](#install) and run the installer from there.
 
 ```bash
 cd deckha
-git fetch --depth 1 origin tag v0.2.0
-git checkout v0.2.0
+git fetch --depth 1 origin tag v0.3.0
+git checkout v0.3.0
 sudo ./install.sh
 ```
 
-Coming from 0.1.0, keys that open a page now show a dot while something is on in there; each
-[page](../pages/#icon-and-dot) can change or turn off its dot.
+After upgrading, open [the editor](../web-editor/) to preview weather, set up a reading key or
+check the installed version under **Settings → System**. If you have an inline alarm code in
+YAML, [move it to the alarm code store](../keys/#alarm-panels).
+
+
+## Remove DeckHA
+
+Revoke the long-lived token first (in Home Assistant, your profile, Security). Then, on the Pi:
+
+```bash
+sudo systemctl disable --now deckha
+sudo rm -f /etc/systemd/system/deckha.service /etc/udev/rules.d/99-deckha.rules /usr/local/bin/deckha
+sudo rm -f /etc/systemd/journald.conf.d/50-deckha.conf
+sudo systemctl daemon-reload
+sudo udevadm control --reload-rules
+sudo rm -rf /opt/deckha
+sudo userdel deckha
+```
+
+Your configuration, which holds the token, stays in `/etc/deckha`. Delete it with `sudo rm -rf /etc/deckha`
+once you no longer need it. The deck goes back to its own profile as soon as it is unplugged.
 
 ## Next
 

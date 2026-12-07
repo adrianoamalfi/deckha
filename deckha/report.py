@@ -138,7 +138,7 @@ def setup(raw: dict, mask: Masker) -> str:
     """The configuration without its connection, comments, names and free text."""
 
     def shown(name: str, value: object) -> object:
-        if name == "data":
+        if name in ("data", "code"):  # a code is a secret even when written as a number
             return _HIDDEN
         if name == "pages" and isinstance(value, dict):
             return {mask.page(str(page)): shown("", inside) for page, inside in value.items()}

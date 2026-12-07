@@ -1,0 +1,36 @@
+{
+  "root": true,
+  "$schema": "./tools/gui/node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    "includes": [
+      "deckha/web/static/ui/**",
+      "!deckha/web/static/ui/icons.css"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double"
+    }
+  },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "style": {
+        "noDescendingSpecificity": "off"
+      }
+    }
+  },
+  "css": {
+    "formatter": {
+      "enabled": true
+    },
+    "linter": {
+      "enabled": true
+    }
+  }
+}

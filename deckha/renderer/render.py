@@ -42,7 +42,7 @@ class KeyRenderer:
         view: str = "neutral",
         domain: str = "",
         icon: str | None = None,
-        value: int | None = None,
+        value: int | str | None = None,
         opens: bool = False,
         hide: tuple[str, ...] = (),
         order: tuple[str, ...] = (),
@@ -507,6 +507,29 @@ class KeyRenderer:
                 draw.rounded_rectangle(
                     (left, 156, end, 168), 6, fill=tokens.DIM if paused else tokens.ON
                 )
+        return _png(image)
+
+    def render_weather(
+        self, temperature: str, condition: str, icon: str, details: str = ""
+    ) -> bytes:
+        """The wide window with the weather: a large reading, its icon, the condition below."""
+        width = WIDE_SIZE[0]
+        image = Image.new("RGB", WIDE_SIZE, tokens.BG)
+        draw = ImageDraw.Draw(image)
+        _symbol(
+            draw, icon.removeprefix(icons.PREFIX), (86, 90), tokens.WEATHER_ICON_SIZE, tokens.ON
+        )
+        left, right = 170, width - 16
+        room = right - left
+        if temperature:
+            _line(draw, temperature, (left, 70), tokens.TEXT, tokens.WEATHER_VALUE_SIZE,
+                  tokens.SMALL_MIN_SIZE, _BOLD, room, "lm")  # fmt: skip
+        y = 124 if temperature else 90
+        _line(draw, condition, (left, y), tokens.TEXT, tokens.WEATHER_CONDITION_SIZE,
+              tokens.SMALL_MIN_SIZE, _SEMIBOLD, room, "lm")  # fmt: skip
+        if details:
+            _line(draw, details, (left, 160), tokens.DIM, tokens.READING_LABEL_SIZE,
+                  tokens.SMALL_MIN_SIZE, _SEMIBOLD, room, "lm")  # fmt: skip
         return _png(image)
 
     def render_values(self, rows: tuple, style: str = "numbers") -> bytes:

@@ -38,6 +38,7 @@ async def save(s: Site, page: str = "home", **changes) -> tuple[int, dict]:
         "page": page,
         "views": window["views"],
         "player": window["player"],
+        "weather": window["weather"],
         "preferred": window["preferred"],
         "values": window["values"] if window["own"] else None,
     } | changes
@@ -82,6 +83,7 @@ async def test_choosing_values_and_a_view_puts_them_on_the_deck(site):
             "on": True,
             "views": ["clock", "values"],
             "player": "media_player.room",
+            "weather": "",
             "preferred": "values",
             "own": True,
             "values": [
@@ -122,6 +124,8 @@ async def test_a_page_says_whether_the_values_are_its_own(site):
         {"views": "clock"},
         {"views": [3]},
         {"player": 3},
+        {"weather": 3},
+        {"weather": "light.desk"},
         {"values": "sensor.indoor"},
         {"values": [{"entity": 3}]},
         {"preferred": "big"},
@@ -145,3 +149,19 @@ async def test_entities_that_can_only_be_read_are_offered_for_values_only(site):
         _, readable = await send(s, "GET", "/api/entities?read=1")
         assert "sensor.indoor" not in [entity["id"] for entity in keys]
         assert "sensor.indoor" in [entity["id"] for entity in readable]
+
+
+async def test_a_weather_entity_and_view_are_saved_and_shown_again(site):
+    async with site as s:
+        await s.sign_in()
+        status, body = await save(
+            s, views=["clock", "weather"], weather="weather.home", preferred=""
+        )
+        assert status == 200, body
+        assert 'weather: "weather.home"' in s.path.read_text()
+        window = (await view(s))["window"]
+        assert window["weather"] == "weather.home"
+        assert window["views"] == ["clock", "weather"]
+        status, body = await save(s, weather="")
+        assert status == 200, body
+        assert "weather:" not in s.path.read_text()

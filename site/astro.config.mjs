@@ -32,9 +32,9 @@ export default defineConfig({
       customCss: ["@fontsource-variable/inter", "./src/styles/docs.css"],
       sidebar: [
         { label: "Start", items: ["docs", "docs/getting-started", "docs/configuration", "docs/troubleshooting"] },
-        { label: "Use", items: ["docs/web-editor", "docs/keys", "docs/knobs", "docs/wide-window", "docs/pages", "docs/rest"] },
+        { label: "Use", items: ["docs/web-editor", "docs/keys", "docs/controls", "docs/knobs", "docs/wide-window", "docs/pages", "docs/rest"] },
         { label: "Home Assistant", items: ["docs/automations", "docs/safety"] },
-        { label: "Project", items: ["docs/status", "docs/development"] },
+        { label: "Project", items: ["docs/status", "docs/limits", "docs/development"] },
       ],
     }),
   ],

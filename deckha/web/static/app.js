@@ -5,10 +5,9 @@ const KEYS = 13;
 const COLUMNS = 5;
 const TURNABLE = { light: ["brightness", 5, "%"], media_player: ["volume", 5, "%"], climate: ["temperature", 0.5, "°"], cover: ["position", 10, "%"], fan: ["speed"], number: ["value"], input_number: ["value"] }; // no step: the entity says its own
 const FORMS = { key: "key-form", dial: "dial-form", button: "button-form", window: "window-form", page: "page-form", fixed: "fixed-view", settings: "settings-view" };
-const VIEWS = { clock: "Clock", playing: "Now playing", values: "Values" };
+const VIEWS = { clock: "Clock", playing: "Now playing", values: "Values", weather: "Weather" };
 const VALUES = [1, 2, 3];
 const STYLES = ["numbers", "arcs", "bars", "big"];
-const PARTS = ["state", "icon", "label"]; // of a key, from the top as usually drawn
 const HOME = "home";
 const ADD = "+"; // the page form, for a page that does not exist yet
 const MOVES = { next: "Next page", previous: "Previous page", back: "Back" };
@@ -22,13 +21,18 @@ let opened = null;      // binding the form was filled with
 let writing = false;
 let version = null;     // file version the form was filled from
 let dirty = false;
+let hostError = "";
+let entityState = "idle";
+let entityRequest = 0;
+let refreshRequest = 0;
+let firstKey = null;
+let saveSync = null;
+let conflict = null;
 const half = new Set(); // the forms of the settings with changes not yet saved
 let timer = null;
 let previewTimer = null;
-let nameCut = false; // the last preview could not show the whole name
 let previewAsked = 0;
 let previewProblem = ""; // the message the preview itself has put up
-let iconTimer = null;
 let previewUrl = null;
 const knownIcons = new Set(); // names the server has confirmed
 let moving = null;      // { how, kind, page, index, name }: a control waiting for its destination
@@ -72,97 +76,114 @@ async function call(method, url, body) {
 }
 
 function status(text, kind) {
-  $("status").textContent = text;
-  $("status").className = kind || "";
+  indicator("host-status", text, kind);
+}
+
+const lights = { host: {}, deck: {}, ha: {} };
+
+function indicator(id, text, kind) {
+  lights[id.replace("-status", "")] = { text, kind: kind || "" };
+  drawStatus();
+}
+
+let signedIn = false; // whether Settings and Sign out are offered
+
+function drawStatus() {
+  shell?.mountHeader($("top"), { lights, signedIn, onSettings: openSettings, onSignOut: signOut });
+  shell?.mountSettingsBelow($("settings-slot"), { onClick: openSettings });
 }
 
 /* --- signing in --- */
 
 function showPairing() {
   clearTimeout(timer);
+  refreshRequest++;
+  resetEntities({ clear: true });
   deck = selected = opened = null;
+  firstKey = saveSync = conflict = null;
+  hostError = "";
   dirty = false;
   $("editor").hidden = true;
   $("editor").classList.remove("setup");
-  $("signout").hidden = $("settings").hidden = true;
+  signedIn = false;
   $("pair").hidden = false;
   document.body.classList.remove("sheet");
   status("");
+  indicator("deck-status", "");
+  indicator("ha-status", "");
 }
 
-$("ask").addEventListener("click", async () => {
-  $("pair-message").textContent = "";
-  $("ask").disabled = true;
-  try {
-    const { seconds } = await call("POST", "/api/pair/request");
-    $("ask").textContent = `Code on the deck for ${seconds} s`;
-    $("code").focus();
-    setTimeout(resetAsk, 5000);
-  } catch (error) {
-    $("pair-message").textContent = error.message;
-    resetAsk();
-  }
-});
-
-function resetAsk() {
-  $("ask").disabled = false;
-  $("ask").textContent = "Show the code on the deck";
-}
-
-$("code-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  $("pair-message").textContent = "";
-  try {
-    await call("POST", "/api/pair", { code: $("code").value.replace(/\s/g, "") });
-    $("code").value = "";
+// The sign-in page is a component (ui/signin.mjs); this is what it can ask of the editor.
+const signInApi = {
+  request: () => call("POST", "/api/pair/request"),
+  async pair(code) {
+    await call("POST", "/api/pair", { code });
     await showEditor();
-  } catch (error) {
-    $("pair-message").textContent = error.message;
-  }
-});
+  },
+};
 
-$("signout").addEventListener("click", async () => {
+async function signOut() {
   await call("POST", "/api/signout").catch(() => {});
   showPairing();
-});
+}
 
 /* --- the deck --- */
 
 async function showEditor() {
   $("pair").hidden = true;
   $("editor").hidden = false;
-  $("signout").hidden = $("settings").hidden = false;
+  signedIn = true;
+  drawStatus();
   closeInspector();
   await refresh();
-  await loadEntities();
 }
 
 const read = (name = page) => call("GET", `/api/deck?page=${encodeURIComponent(name)}`);
 
 async function refresh() {
   clearTimeout(timer);
+  if (writing || $("editor").hidden) return;
+  const request = ++refreshRequest;
   try {
     const asked = page;
     const answer = await read();
     // An answer for a page that is no longer open is dropped; the next one is still asked.
-    if (asked === page) {
+    if (request === refreshRequest && asked === page && !writing) {
+      if (answer.ha !== "online" || answer.connection.problem) {
+        if (entityState !== "idle") resetEntities();
+      }
       deck = answer;
+      hostError = "";
+      status("");
+      const synced = saveSync;
+      if (deck.version) saveSync = null;
       follow();
-      if (entities.size === 0 && deck.ha === "online") await loadEntities();
+      if (synced && !saveSync && synced.target === selected && !dirty) {
+        say(synced.done || "Configuration saved.", true, synced.form);
+      } else if (synced && !saveSync) {
+        tell("Configuration saved. Status refreshed.");
+      }
+      if (entityState === "idle" && deck.ha === "online" && !deck.connection.problem) {
+        void loadEntities();
+      }
     }
   } catch (error) {
-    if (error.status === 401) return;
-    status(error.message, "bad");
+    if (request !== refreshRequest || error.status === 401) return;
+    hostError = "DeckHA is not responding. Check that the service is running.";
+    status("DeckHA unavailable", "bad");
+    indicator("deck-status", deck ? "Deck: status unavailable" : "", "bad");
+    indicator("ha-status", deck ? "Home Assistant: status unavailable" : "", "bad");
+    drawRecovery();
   }
-  clearTimeout(timer);
-  timer = setTimeout(refresh, 3000);
+  if (request === refreshRequest && !writing) timer = setTimeout(refresh, 3000);
 }
 
 /* Bring the page in line with what the deck host has just answered. */
 function follow() {
   if (deck.page !== page) { // the page is gone from the file
+    if (selected && dirty && !conflict) showConflict(selected);
     page = deck.page;
-    closeInspector();
+    if (!conflict) closeInspector();
   }
   const problem = deck.connection.problem;
   const setup = $("editor").classList.contains("setup");
@@ -179,90 +200,177 @@ function follow() {
   draw();
 }
 
+function drawBanner() {
+  shell?.mountBanner($("banner"), deck?.error ? `Fix keys.yaml on the DeckHA host or replace it with a known good copy, then check the status. ${deck.error}` : "");
+}
+
 function draw() {
   const states = { online: "Home Assistant connected", offline: "Home Assistant offline", starting: "Home Assistant starting" };
-  const problems = { setup: "Not set up", token: "Token rejected" };
+  const problems = { setup: "Home Assistant not set up", token: "Home Assistant token rejected" };
   const wrong = problems[deck.connection.problem];
-  status(deck.deck ? wrong || states[deck.ha] : "Deck not connected", deck.deck && !wrong && deck.ha === "online" ? "ok" : "bad");
+  if (!hostError) {
+    indicator("deck-status", deck.deck ? "Deck connected" : "Deck not connected", deck.deck ? "ok" : "bad");
+    indicator("ha-status", wrong || states[deck.ha], !wrong && deck.ha === "online" ? "ok" : "bad");
+  }
   $("banner").hidden = !deck.error;
-  $("banner").textContent = deck.error ? `keys.yaml has an error, so nothing can be saved. ${deck.error}` : "";
+  drawBanner();
+  drawRecovery();
+  drawFirstKey();
+  drawSaveRecovery();
   lockButtons();
   describeOrders();
   drawPages();
   $("note").textContent = deck.page === HOME
     ? "Choose a key, a button, a knob or the wide window to change it. A coloured corner or HOLD: hold 1 s."
     : "Dashed buttons and knobs are set on the first page. A coloured corner or HOLD: hold 1 s.";
-  const grid = $("grid");
-  if (!grid.children.length) build();
-  for (const key of deck.keys) {
-    const button = grid.children[key.index];
-    const shown = `${deck.page} ${key.stamp || (key.binding ? "file" : "empty")}`;
-    button.setAttribute("aria-pressed", String(isSelected("key", key.index) || isSelected("fixed", key.index)));
-    button.setAttribute("aria-label", `Key ${key.index + 1}: ${key.binding ? nameOf(key.binding) : "empty"}`);
-    if (button.dataset.shown === shown) continue;
-    button.dataset.shown = shown;
-    button.classList.toggle("filled", Boolean(key.stamp));
-    if (key.stamp) {
-      const image = new Image();
-      image.alt = "";
-      image.src = `/api/keys/${key.index}.png?page=${encodeURIComponent(deck.page)}&s=${key.stamp}`;
-      image.draggable = false;
-      button.replaceChildren(image);
-    } else {
-      button.textContent = "+";
-    }
-  }
   // "Undo" is only for the change that left the file as it is now.
   if (undoable && deck.version !== undoable) {
     undoable = null;
-    $("undo").hidden = true;
+    drawTold();
   }
-  drawWindow();
-  drawControls("button", $("buttons"), deck.buttons);
-  drawControls("dial", $("dials"), deck.dials);
   drawArrange();
+  drawPageSummary();
 }
 
-function drawWindow() {
-  const button = $("window");
-  const { stamp, shows } = deck.window;
-  button.setAttribute("aria-pressed", String(isSelected("window", 0)));
-  button.setAttribute("aria-label", `Wide window: ${VIEWS[shows].toLowerCase()}`);
-  const shown = `${deck.page} ${stamp || "clock"}`;
-  if (button.dataset.shown === shown) return;
-  button.dataset.shown = shown;
-  if (stamp) {
-    const image = new Image();
-    image.alt = "";
-    image.src = `/api/window.png?page=${encodeURIComponent(deck.page)}&s=${stamp}`;
-    button.replaceChildren(image);
-  } else {
-    button.textContent = "Wide window: the deck's clock";
-  }
+/* With nothing chosen the panel tells about the page that is open. */
+function drawPageSummary() {
+  const idle = !selected;
+  $("page-summary").hidden = !idle;
+  if (!idle) return;
+  const found = deck.pages.find((one) => one.name === deck.page);
+  if (!found) return;
+  const set = deck.keys.filter((key) => key.binding && !key.fixed).length;
+  const total = deck.keys.filter((key) => !key.fixed).length;
+  const dot = found.dot === true ? "Automatic" : found.dot === false ? "Off" : `Chosen, ${found.dot.length} ${found.dot.length === 1 ? "entity" : "entities"}`;
+  $("title").textContent = found.title;
+  $("where").textContent = found.sub ? "Sub-page" : "Page";
+  const kind = !found.sub ? (deck.page === HOME ? "First page" : "Page, in the round")
+    : found.openedFrom.length ? `Sub-page, opened from ${found.openedFrom.join(", ")}` : "Sub-page, no key opens it";
+  shell?.mountSummary($("page-summary"), {
+    rows: [
+      ["Kind", "sum-kind", kind],
+      ["Keys set", "sum-keys", `${set} of ${total}`],
+      ["Icon", "sum-icon", found.icon ? found.icon.replace(/^mdi:/, "") : "Automatic"],
+      ["Dot", "sum-dot", dot],
+    ],
+    onEdit: () => $("page-edit").click(),
+  });
 }
 
-function drawControls(kind, group, controls) {
+function drawRecovery() {
+  const connection = deck?.connection.problem || deck?.ha === "offline";
+  const deckMissing = deck && !deck.deck;
+  const entityError = entityState === "error" && deck?.ha === "online" && !deck.connection.problem;
+  const messages = hostError ? [hostError] : [
+    deckMissing ? "Check the deck’s USB cable and power." : "",
+    deck?.ha === "offline" && !deck.connection.problem ? "Check that Home Assistant is running and reachable." : "",
+    entityError ? "The Home Assistant entity list could not be loaded." : "",
+    saveSync && saveSync.target !== selected ? "Configuration saved. Check the latest state before making another change." : "",
+  ].filter(Boolean);
+  const show = {
+    reconnect: !hostError && Boolean(connection),
+    retryEntities: !hostError && Boolean(entityError),
+    retryDeck: Boolean(hostError || deckMissing || deck?.error || deck?.ha === "offline" ||
+      (saveSync && saveSync.target !== selected)),
+  };
+  $("recovery").hidden = !(messages.length || connection || show.retryDeck);
+  shell?.mountRecovery($("recovery"), {
+    text: messages.join(" "),
+    show,
+    onReconnect: reconnect,
+    onRetryDeck: refresh,
+    onRetryEntities: loadEntities,
+  });
+}
+
+function firstEmptyKey() {
+  if (!deck?.version || hostError || !deck.deck || deck.ha !== "online" ||
+      deck.connection.problem || entityState !== "ready" || !entities.size ||
+      deck.page !== HOME || deck.pages.length !== 1 ||
+      [deck.keys, deck.buttons, deck.dials].some((group) => group.some((slot) => slot.binding))) return null;
+  return deck.keys.find((key) => !key.fixed) ?? null;
+}
+
+function drawFirstKey() {
+  const guiding = firstKey !== null && isSelected("key", firstKey) && !deck.keys[firstKey].binding;
+  $("first-key").hidden = Boolean(selected || moving || writing || saveSync || !firstEmptyKey());
+  shell?.mountFirstKey($("first-key"), { onStart: startFirstKey });
+  if (guiding !== keyGuide) { keyGuide = guiding; drawKey(); }
+}
+
+function startFirstKey() {
+  const key = firstEmptyKey();
+  if (!key || selected || writing) return;
+  firstKey = key.index;
+  select({ kind: "key", index: key.index });
+  $("entity")?.focus();
+}
+
+function reconnect() {
+  settingsTab = "home";
+  $("settings").click();
+  if (selected?.kind === "settings") showTab("home");
+  if (selected?.kind === "settings") $("url")?.focus();
+}
+
+/* The keys, the wide window, the buttons and the knobs are components (ui/deck.mjs). */
+function controlModels(kind, controls) {
   const word = kind === "dial" ? "Knob" : "Button";
-  for (const control of controls) {
-    const button = group.children[control.index];
+  return controls.map((control) => {
     const binding = control.binding;
     const name = binding ? nameOf(binding) : `${word} ${control.index + 1}`;
     const inherited = deck.page !== HOME && !control.own && Boolean(binding);
-    const held = Boolean(binding && binding.hold);
+    const held = Boolean(binding?.hold);
     const does = !binding ? "" : kind === "dial" ? dialDoes(binding) : "";
-    const [glyph, title, detail, mark] = button.children;
-    button.classList.toggle("empty", !binding);
-    button.classList.toggle("inherited", inherited);
-    button.setAttribute("aria-pressed", String(isSelected(kind, control.index)));
     const more = [does.replace("\n", ", "), held ? "hold 1 second" : "", inherited ? "set on the first page" : ""].filter(Boolean);
-    button.setAttribute("aria-label", [`${word} ${control.index + 1}: ${binding ? name : "empty"}`, ...more].join(", "));
-    glyph.textContent = control.glyph;
-    title.textContent = name;
-    detail.textContent = inherited ? [does, "from first page"].filter(Boolean).join("\n") : does;
-    mark.textContent = "HOLD";
-    mark.hidden = !held;
-    button.title = binding ? [name, ...more].join(" · ") : "";
-  }
+    return {
+      index: control.index,
+      empty: !binding,
+      inherited,
+      held,
+      pressed: isSelected(kind, control.index),
+      label: [`${word} ${control.index + 1}: ${binding ? name : "empty"}`, ...more].join(", "),
+      title: binding ? [name, ...more].join(" · ") : "",
+      glyph: control.glyph,
+      name,
+      detail: inherited ? [does, "from first page"].filter(Boolean).join("\n") : does,
+      ...arrangement(kind, control.index, control),
+    };
+  });
+}
+
+// What moving asks of a place: whether it can be dragged, is being moved, or can receive.
+function arrangement(kind, index, slot) {
+  return {
+    draggable: Boolean(deck.version) && !writing && movable(kind, index),
+    source: Boolean(moving) && moving.kind === kind && moving.index === index && moving.page === deck.page,
+    destination: Boolean(moving) && moving.kind === kind && !slot.fixed,
+  };
+}
+
+function drawDeck() {
+  if (!shell || !deck) return;
+  const { stamp, shows } = deck.window;
+  shell.mountDeck($("grid"), $("buttons"), $("dials"), {
+    keys: deck.keys.map((key) => ({
+      index: key.index,
+      pressed: isSelected("key", key.index) || isSelected("fixed", key.index),
+      label: `Key ${key.index + 1}: ${key.binding ? nameOf(key.binding) : "empty"}`,
+      filled: Boolean(key.stamp),
+      src: key.stamp ? `/api/keys/${key.index}.png?page=${encodeURIComponent(deck.page)}&s=${key.stamp}` : "",
+      ...arrangement("key", key.index, key),
+    })),
+    wide: {
+      pressed: isSelected("window", 0),
+      // With a picture the label says what it shows; with text, the text is the name.
+      label: stamp ? `Wide window: ${VIEWS[shows].toLowerCase()}` : undefined,
+      src: stamp ? `/api/window.png?page=${encodeURIComponent(deck.page)}&s=${stamp}` : "",
+    },
+    buttons: controlModels("button", deck.buttons),
+    dials: controlModels("dial", deck.dials),
+    choose: chooseSlot,
+    drag: dragControl,
+  });
 }
 
 // What turning and pushing a knob do, in a few words.
@@ -281,65 +389,41 @@ function pageTitle(name) {
 function nameOf(binding) {
   if (binding.label) return binding.label;
   if (binding.page) return MOVES[binding.page] || pageTitle(binding.page);
-  const id = binding.entity || binding.turn || binding.pressEntity;
-  return (entities.get(id) || {}).name || id;
+  const id = binding.show || binding.entity || binding.turn || binding.pressEntity;
+  return (readables.get(id) || entities.get(id) || {}).name || id;
 }
 
 /* --- pages --- */
 
 function drawPages() {
+  if (!shell) return;
   const nav = $("pages");
   const adding = isSelected("page", ADD);
   const signature = JSON.stringify([deck.pages, deck.page, adding, Boolean(deck.version)]);
   if (nav.dataset.shown === signature) return;
   nav.dataset.shown = signature;
-  const button = (text, kind, action, pressed) => {
-    const made = document.createElement("button");
-    made.type = "button";
-    made.className = `small ${kind}`;
-    made.textContent = text;
-    if (pressed !== undefined) made.setAttribute("aria-pressed", String(pressed));
-    made.addEventListener("click", action);
-    return made;
-  };
-  const tab = (one) => {
-    const made = button(one.sub ? `${one.title} ›` : one.title, "ghost tab", () => showPage(one.name), one.name === deck.page);
-    made.dataset.page = one.name;
-    if (one.sub) {
-      const from = document.createElement("small");
-      from.textContent = one.openedFrom.length ? `from ${one.openedFrom.join(", ")}` : "no key opens it";
-      made.append(from);
-    }
-    dragTab(made, one);
-    return made;
-  };
-  const edit = (name) => () => {
-    if (isSelected("page", name) || !mayLeave()) return;
-    select({ kind: "page", index: name });
-  };
-  const rounds = deck.pages.filter((one) => !one.sub).map(tab);
-  const subs = deck.pages.filter((one) => one.sub).map(tab);
-  if (subs.length) {
-    const label = document.createElement("span");
-    label.textContent = "Sub-pages:";
-    subs.unshift(label);
-  }
-  const add = button("+ Page", "ghost add", edit(ADD), adding);
-  add.disabled = !deck.version;
-  const more = button("⋯", "ghost page-more", () => toggleMenu("page-menu", more));
-  more.setAttribute("aria-label", `Rename, move or duplicate the page ${pageTitle(deck.page)}`);
-  more.setAttribute("aria-haspopup", "true");
-  more.setAttribute("aria-expanded", "false");
-  more.disabled = !deck.version;
-  const after = (list) => {
-    const at = list.findIndex((made) => made.dataset.page === deck.page);
-    if (at >= 0) list.splice(at + 1, 0, more);
-    return list;
-  };
-  nav.replaceChildren(...after(rounds), add, ...after(subs));
+  shell?.mountPages(nav, {
+    pages: deck.pages,
+    page: deck.page,
+    adding,
+    ready: Boolean(deck.version),
+    moreLabel: `Rename, move or duplicate the page ${pageTitle(deck.page)}`,
+    onShow: showPage,
+    onAdd: () => {
+      if (isSelected("page", ADD) || !mayLeave()) return;
+      select({ kind: "page", index: ADD });
+    },
+    onMore: (button) => toggleMenu("page-menu", button),
+    drag: dragTab,
+  });
   $("page-menu").hidden = true;
-  const first = deck.page === HOME;
-  $("page-left").hidden = $("page-right").hidden = first;
+  shell?.mountPageMenu($("page-menu"), {
+    first: deck.page === HOME,
+    onEdit: editPage,
+    onLeft: () => step(-1),
+    onRight: () => step(1),
+    onDuplicate: duplicatePage,
+  });
 }
 
 async function showPage(name) {
@@ -358,43 +442,15 @@ async function showPage(name) {
   }
 }
 
-function build() {
-  const choose = (kind, index) => () => {
-    if (moving) {
-      if (kind !== moving.kind) tell(`Choose a ${NAMES[moving.kind]} for it, or press ${moving.how === "copy" ? "Done" : "Cancel"}`, true);
-      else if (moving.how === "move") { if (mayLeave()) moveTo(moving, index); }
-      else if (!(kind === "key" && deck.keys[index].fixed) && !(moving.page === deck.page && moving.index === index)) pasteTo(kind, index);
-      return;
-    }
-    if (!isSelected(kind, index) && !mayLeave()) return;
-    select({ kind, index });
-  };
-  for (let index = 0; index < KEYS; index++) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "key";
-    button.addEventListener("click", choose("key", index));
-    dragControl(button, "key", index);
-    $("grid").append(button);
+function chooseSlot(kind, index) {
+  if (moving) {
+    if (kind !== moving.kind) tell(`Choose a ${NAMES[moving.kind]} for it, or press ${moving.how === "copy" ? "Done" : "Cancel"}`, true);
+    else if (moving.how === "move") { if (mayLeave()) moveTo(moving, index); }
+    else if (!(kind === "key" && deck.keys[index].fixed) && !(moving.page === deck.page && moving.index === index)) pasteTo(kind, index);
+    return;
   }
-  const wide = document.createElement("button");
-  wide.type = "button";
-  wide.id = "window";
-  wide.className = "window";
-  wide.addEventListener("click", choose("window", 0));
-  $("grid").append(wide);
-  for (const [kind, group, count] of [["button", $("buttons"), deck.buttons.length], ["dial", $("dials"), deck.dials.length]]) {
-    for (let index = 0; index < count; index++) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "control";
-      button.append(document.createElement("i"), document.createElement("span"), document.createElement("em"), document.createElement("b"));
-      button.firstChild.setAttribute("aria-hidden", "true");
-      button.addEventListener("click", choose(kind, index));
-      dragControl(button, kind, index);
-      group.append(button);
-    }
-  }
+  if (!isSelected(kind, index) && !mayLeave()) return;
+  select({ kind, index });
 }
 
 function isSelected(kind, index) {
@@ -405,25 +461,50 @@ function mayLeave() {
   return !dirty || window.confirm("Discard the changes you have not saved?");
 }
 
+function resetEntities({ clear = false } = {}) {
+  entityRequest++;
+  entityState = "idle";
+  if (clear) {
+    entities.clear();
+    readables.clear();
+    entityLists = { entities: [], turnables: [], readables: [] };
+    shell?.setEntityLists(entityLists);
+    drawAlarmSettings();
+  }
+}
+
 async function loadEntities() {
+  if (entityState === "loading" || deck?.ha !== "online" || deck.connection.problem) return;
+  const request = ++entityRequest;
+  entityState = "loading";
+  drawRecovery();
   try {
-    const list = await call("GET", "/api/entities");
-    entities = new Map(list.map((entity) => [entity.id, entity]));
-    const options = (wanted) => wanted.map((entity) => {
-      const option = document.createElement("option");
-      option.value = entity.id;
-      option.label = entity.name;
-      return option;
-    });
-    $("entities").replaceChildren(...options(list));
-    $("turnables").replaceChildren(...options(list.filter((entity) => entity.domain in TURNABLE)));
     const all = await call("GET", "/api/entities?read=1");
+    if (request !== entityRequest) return;
+    const list = all.filter((entity) => entity.actionable);
+    entities = new Map(list.map((entity) => [entity.id, entity]));
+    const options = (wanted) => wanted.map((entity) => ({ value: entity.id, label: entity.name, hint: entity.domain }));
     readables = new Map(all.map((entity) => [entity.id, entity]));
-    $("readables").replaceChildren(...options(all));
-    describe();
-    if (selected && selected.kind === "settings") describeBehaviour();
+    entityLists = {
+      entities: options(list),
+      turnables: options(list.filter((entity) => entity.domain in TURNABLE)),
+      readables: options(all),
+    };
+    shell?.setEntityLists(entityLists);
+    entityState = "ready";
+    if (selected && selected.kind === "key") drawKey();
+    if (selected && selected.kind === "settings") drawBehaviour();
+    drawAlarmSettings();
+    if (selected && selected.kind === "page") drawPage();
+    if (selected && selected.kind === "window") drawWindowForm();
+    if (selected && selected.kind === "dial") drawDial();
+    if (selected && selected.kind === "button") drawButton();
     if (deck) draw();
-  } catch { /* the status line already tells */ }
+  } catch {
+    if (request !== entityRequest) return;
+    entityState = "error";
+    drawRecovery();
+  }
 }
 
 /* --- the chosen control --- */
@@ -441,9 +522,13 @@ function select(target, again) {
     if (kind !== target.kind) target = { kind, index: target.index };
   }
   selected = target;
-  nameCut = false; // until its own preview says otherwise
+  if (conflict?.target !== target) conflict = null;
+  if (target.kind !== "key" || target.index !== firstKey) firstKey = null;
   version = deck.version;
-  if (!again) forgetRestore();
+  if (!again) {
+    shell?.mountSystem($("system-panel"), null); // a restore not yet confirmed is dropped
+    shell?.mountAlarmSettings($("alarm-settings"), [], alarmCodes);
+  }
   if (!again || target.kind !== "settings") half.clear();
   dirty = half.size > 0;
   disarm();
@@ -458,7 +543,6 @@ function select(target, again) {
   $("inspector").classList.add("open");
   document.body.classList.toggle("sheet", !$("editor").classList.contains("setup"));
   lockButtons();
-  describe();
   draw();
   if (target.kind === "key") preview(0);
   if (target.kind === "window") previewWindow(0);
@@ -476,73 +560,40 @@ const FILL = {
     const binding = opened || { entity: "", page: "", label: "", icon: "", style: "", hold: false, customIcon: false };
     $("title").textContent = opened ? nameOf(opened) : "Empty key";
     $("where").textContent = `${pageTitle(deck.page)} · ${placeOf("key", index)}`;
-    fillDoes("", binding);
-    fillKnobs(binding);
-    $("adjust").value = binding.adjust || "";
-    $("entity").value = binding.entity;
-    $("label").value = binding.label;
-    fillIcon("icon", binding);
-    for (const id of ["preview", "thumb-tile", "thumb-gauge", "held-preview"]) show(id, null);
-    $("style-hint").textContent = "";
-    document.querySelector("input[name=style][value=gauge]").disabled = false;
-    for (const one of $("key-form").querySelectorAll("details")) if (!again) one.open = false;
-    document.querySelector(`input[name=style][value="${binding.style}"]`).checked = true;
-    setHold("", binding.hold);
-    fillParts(binding.order || [], binding.hide || []);
-    $("key-form").querySelector(".remove").hidden = !opened;
+    if (!again) keyKey++;
+    setKeyView({ cut: false, styleHint: "", gaugeDisabled: false, faces: {} });
+    show("preview", null);
+    drawKey();
+    FORM_UI["key-form"].remove.hidden = !opened;
+    drawForm("key-form");
   },
   dial(index) {
     opened = deck.dials[index].binding;
-    const binding = opened || { turn: "", step: null, press: "same", pressEntity: "", label: "", icon: "", hold: false, customIcon: false };
     $("title").textContent = `Knob ${index + 1}`;
     $("where").textContent = pageTitle(deck.page);
-    $("turn").value = binding.turn;
-    $("step").value = binding.step ?? "";
-    $("dial-adjust").value = binding.adjust || "";
-    document.querySelector(`input[name=press][value="${binding.press}"]`).checked = true;
-    $("press-entity").value = binding.pressEntity;
-    $("dial-label").value = binding.label;
-    fillIcon("dial-icon", binding);
-    setHold("dial-", binding.hold);
+    dialKey++;
+    drawDial();
     fillScope("dial", "knob", deck.dials[index]);
   },
   button(index) {
     opened = deck.buttons[index].binding;
-    const binding = opened || { entity: "", page: "", label: "", hold: false };
     $("title").textContent = `Button ${index + 1}`;
     $("where").textContent = pageTitle(deck.page);
-    fillDoes("button-", binding);
-    $("button-entity").value = binding.entity;
-    $("button-label").value = binding.label;
-    setHold("button-", binding.hold);
+    buttonKey++;
+    drawButton();
     fillScope("button", "button", deck.buttons[index]);
   },
   window(index, again) {
     const settings = deck.window;
-    const further = deck.page !== HOME;
     opened = null;
     $("title").textContent = "Wide window";
     $("where").textContent = pageTitle(deck.page);
-    for (const box of document.querySelectorAll("input[name=view]")) box.checked = settings.views.includes(box.value);
-    $("player").dataset.signature = "";
-    $("player").dataset.wanted = settings.player;
-    choices("preferred", [["", "No preference"], ...Object.entries(VIEWS)], settings.preferred);
-    $("own-part").hidden = !further;
-    $("own").checked = settings.own;
-    for (const number of VALUES) {
-      const value = settings.values[number - 1] || { entity: "", label: "" };
-      $(`value-${number}`).value = value.entity;
-      $(`value-${number}-label`).value = value.label;
-      $(`value-${number}-min`).value = value.min ?? "";
-      $(`value-${number}-max`).value = value.max ?? "";
-      if (!again) $(`value-${number}`).closest("details").open = false;
+    if (!again) {
+      windowKey++;
+      // Shown first: what the window has now, or the values if that is only the clock.
+      windowShow = settings.shows === "clock" && settings.values.length ? "values" : settings.shows;
     }
-    $("style-same").hidden = !further;
-    const style = settings.style || (further ? "" : "numbers");
-    document.querySelector(`input[name=values-style][value="${style}"]`).checked = true;
-    // Shown first: what the window has now, or the values if that is only the clock.
-    if (!again) document.querySelector(`input[name=show][value="${settings.shows === "clock" && settings.values.length ? "values" : settings.shows}"]`).checked = true;
-    for (const id of ["window-preview", ...STYLES.map((one) => `thumb-${one}`)]) show(id, null);
+    setThumbs({}); // draws the fields too
   },
   fixed(index) {
     opened = deck.keys[index].binding;
@@ -554,65 +605,94 @@ const FILL = {
     const form = $("page-form");
     opened = null;
     $("title").textContent = found ? `Page: ${found.title}` : "Add a page";
-    $("page-title").value = found ? found.named : "";
-    $("page-title").placeholder = name === HOME ? "Home" : found ? found.name : "For example Media";
-    $("page-title-hint").textContent = name === HOME ? "The first page. Empty: Home" : "";
-    document.querySelector(`input[name=kind][value="${found && found.sub ? "sub" : ""}"]`).checked = true;
-    $("page-kind").hidden = name === HOME;
-    $("page-icon").value = found ? found.icon : "";
     if (found && found.icon) knownIcons.add(found.icon);
-    $("page-icons").replaceChildren();
-    const dot = found ? found.dot : true;
-    const mode = dot === true ? "auto" : dot === false ? "off" : "chosen";
-    document.querySelector(`input[name=dot][value=${mode}]`).checked = true;
-    fillDot(Array.isArray(dot) ? dot : []);
-    form.querySelector(".remove").hidden = !found || name === HOME;
-    form.querySelector(".save").textContent = found ? "Save" : "Add page";
+    pageKey++;
+    drawPage(name);
+    FORM_UI["page-form"].remove.hidden = !found || name === HOME;
+    FORM_UI["page-form"].save = found ? "Save" : "Add page";
+    drawForm("page-form");
   },
   settings() {
     const { url, hasToken, problem } = deck.connection;
     const setup = $("editor").classList.contains("setup");
     opened = null;
+    showTab(setup ? "home" : settingsTab);
     $("title").textContent = !setup ? "Settings" : problem === "token" ? "Home Assistant rejected the token" : "Connect to Home Assistant";
     $("setup-intro").hidden = !setup;
     $("setup-intro").textContent = problem === "token"
       ? "Create a new long-lived access token in your Home Assistant profile, under Security, and paste it here. The deck waits until you do."
       : "Create a long-lived access token in your Home Assistant profile, under Security, and paste it here.";
-    if (!half.has("connection-form")) { // what is being typed stays
-      $("url").value = url;
-      $("token").value = "";
+    // What is being typed stays; otherwise the fields start again when what they show changes.
+    const shown = JSON.stringify([url, hasToken, problem]);
+    if (!half.has("connection-form") && (connectionTyped || shown !== connectionShown)) {
+      connection = { url, token: "" };
+      connectionKey++;
+      connectionTyped = false;
     }
-    $("token").placeholder = hasToken && !problem ? "Saved. Type a new one to replace it" : "Paste a long-lived access token";
+    connectionShown = shown;
+    drawConnection();
     if (!half.has("behaviour-form")) fillBehaviour();
-    fillBrightness();
+    else drawBehaviour(); // the pages may have changed under a draft
+    drawBrightness();
   },
 };
 
-const chosen = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+let settingsTab = "screen";
 
-function choices(id, list, wanted) {
-  $(id).replaceChildren(...list.map(([value, text]) => new Option(text, value)));
-  $(id).value = list.some(([value]) => value === wanted) ? wanted : list.length ? list[0][0] : "";
+/* The Home Assistant fields are components (ui/homeassistant.mjs); this is what they show. */
+let connection = { url: "", token: "" };
+let connectionKey = 0;
+let connectionShown = "";
+let connectionTyped = false;
+let testing = false;
+
+function drawConnection() {
+  if (!shell || !deck) return;
+  const { hasToken, problem } = deck.connection;
+  shell.mountConnection($("connection-fields"), {
+    key: connectionKey,
+    values: { url: connection.url, hasToken, problem },
+    testing,
+    onInput(next) {
+      connection = next;
+      connectionTyped = true;
+    },
+  });
 }
 
-// What a key or a button does: act on an entity, open a sub-page or change page.
-function fillDoes(prefix, binding) {
-  const others = deck.pages.filter((one) => one.name !== deck.page);
-  const subs = others.filter((one) => one.sub).map((one) => [one.name, one.title]);
-  const moves = [...Object.entries(MOVES), ...others.filter((one) => !one.sub).map((one) => [one.name, one.title])];
-  const target = binding.page || "";
-  const known = deck.pages.find((one) => one.name === target);
-  const mode = !target ? "entity" : known && known.sub ? "sub" : "page";
-  if (mode === "page" && !moves.some(([value]) => value === target)) moves.push([target, pageTitle(target)]);
-  if (mode === "sub" && !subs.some(([value]) => value === target)) subs.push([target, pageTitle(target)]);
-  document.querySelector(`input[name=${prefix}does][value=${mode}]`).checked = true;
-  choices(`${prefix}sub-target`, subs, target);
-  choices(`${prefix}page-target`, moves, target);
-  $(`${prefix}sub-hint`).textContent = subs.length ? "" : "There is no sub-page yet. Add one with + Page.";
-  const action = $(`${prefix}service`);
-  action.dataset.signature = "";
-  action.dataset.wanted = binding.service || "";
+/* The settings come in four groups; a draft in one stays while another is open. */
+function showTab(name) {
+  settingsTab = name;
+  drawTabs(name);
+  $("settings-body").setAttribute("aria-labelledby", `settings-tab-${name}`);
+  for (const part of $("settings-view").querySelectorAll("[data-tab]")) part.hidden = !part.dataset.tab.split(" ").includes(name);
+  if (name === "system") shell?.mountSystem($("system-panel"), systemApi);
+  else shell?.mountSystem($("system-panel"), null);
+  drawAlarmSettings();
+  drawBehaviour();
 }
+
+/* The tabs and the theme button are components (ui/shell.mjs), loaded beside this script. */
+let drawTabs = () => {};
+let shell = null;
+let entityLists = null; // the options of the pickers, kept for when the shell is loaded
+const SETTINGS_TABS = [
+  { id: "screen", label: "Screen" },
+  { id: "pages", label: "Pages" },
+  { id: "home", label: "Home Assistant" },
+  { id: "system", label: "System" },
+];
+import("/ui/shell.mjs").then((loaded) => {
+  shell = loaded;
+  if (entityLists) shell.setEntityLists(entityLists);
+  shell.mountSignIn($("pair"), signInApi);
+  drawStatus();
+  if (deck) { drawBanner(); delete $("pages").dataset.shown; drawPages(); drawRecovery(); drawFirstKey(); drawSaveRecovery(); drawTold(); drawPageSummary(); drawArrange(); drawConnection(); describeOrders(); drawBehaviour(); drawBrightness(); drawPage(); drawWindowForm(); drawDial(); drawButton(); drawKey(); }
+  drawTabs = shell.mountSettingsTabs($("settings-tabs"), SETTINGS_TABS, showTab, "settings-body");
+  shell.mountSaving($("saving"));
+  drawForms();
+  showTab(settingsTab);
+});
 
 function fillScope(kind, word, control) {
   const further = deck.page !== HOME;
@@ -623,95 +703,23 @@ function fillScope(kind, word, control) {
     : control.binding
       ? "The same as on the first page. Saving here changes only this page."
       : "Saving here adds it to this page only.";
-  const remove = $(FORMS[kind]).querySelector(".remove");
-  remove.textContent = further ? "Remove from this page" : `Remove ${word}`;
+  const remove = FORM_UI[FORMS[kind]].remove;
+  remove.label = further ? "Remove from this page" : `Remove ${word}`;
   remove.hidden = further ? !control.own : !opened;
-}
-
-// The actions offered for the chosen entity, and the one written by hand if any.
-function services(prefix, entity, id) {
-  const select = $(`${prefix}service`);
-  const written = opened && opened.entity === id ? opened.service || "" : "";
-  const list = [...((entity && entity.actions) || [])];
-  if (written && !list.some((one) => one.service === written)) list.push({ service: written, text: `As written in keys.yaml (${written})`, risk: entity && entity.risk });
-  const signature = `${id}|${list.map((one) => one.service).join()}`;
-  if (select.dataset.signature !== signature) {
-    select.dataset.signature = signature;
-    // Kept through other entities, and through the half-typed ids between them.
-    choices(select.id, list.map((one) => [one.service, one.text]), select.dataset.wanted);
-  }
-  $(`${prefix}service-part`).hidden = !list.length;
-  const picked = list.find((one) => one.service === select.value);
-  return entity && picked ? { ...entity, risk: picked.risk } : entity;
-}
-
-function describeDoes(prefix, what) {
-  const mode = chosen(`${prefix}does`);
-  for (const part of ["entity", "sub", "page"]) $(`${prefix}${part}-part`).hidden = part !== mode;
-  $(`${prefix}entity-extras`).hidden = mode !== "entity";
-  const id = $(`${prefix}entity`).value.trim();
-  const entity = entityHint(`${prefix}entity`, `${prefix}entity-hint`);
-  const acting = services(prefix, entity, id);
-  holdHint(prefix, acting, what);
-  if (mode === "entity") {
-    const action = $(`${prefix}service`);
-    const picked = entity && entity.actions.find((one) => one.service === action.value);
-    return (picked && picked.label) || (entity ? entity.name : "");
-  }
-  const target = $(`${prefix}${mode}-target`);
-  return target.value ? target.selectedOptions[0].text : "";
+  drawForm(FORMS[kind]);
 }
 
 function describeOrders() {
-  const text = deck.commands === true ? "Automations can reach the deck."
-    : deck.commands === false ? "Automations cannot reach the deck: the token's user is not an administrator. Everything else works."
-    : "Known once the deck is connected to Home Assistant.";
-  if ($("orders-state").textContent !== text) $("orders-state").textContent = text;
-  $("orders-state").classList.toggle("bad", deck.commands === false);
+  shell?.mountOrders($("orders"), deck.commands);
 }
 
-function fillBrightness() {
-  if (document.activeElement === $("brightness")) return;
-  $("brightness").value = deck.brightness ?? 100;
-  $("brightness-value").textContent = deck.brightness === null ? "not set" : `${deck.brightness}%`;
-}
+/* The Screen and Pages fields are components (ui/behaviour.mjs); this is what they show. */
+let behaviour = null; // the body to save, as the fields last said it
+let behaviourKey = 0;
+let behaviourShown = "";
+let behaviourTyped = false;
 
-/* --- screen rest and automatic pages --- */
-
-function fillBehaviour() {
-  const { standby, homeAfter, rules } = deck.behaviour;
-  const rest = standby || { after: 5, dim: 20, offAfter: 15, hours: "", entity: "", state: "on" };
-  const [from = "", to = ""] = rest.hours ? rest.hours.split("-") : [];
-  $("rest").checked = Boolean(standby);
-  $("rest-after").value = rest.after ?? "";
-  $("rest-off").value = rest.offAfter ?? "";
-  $("rest-dim").value = rest.dim;
-  $("quiet-from").value = from;
-  $("quiet-to").value = to;
-  $("quiet-entity").value = rest.entity;
-  $("quiet-state").value = rest.state;
-  $("home-after").value = homeAfter ?? "";
-  $("knob-seconds").value = deck.behaviour.knobSeconds;
-  $("rules").replaceChildren();
-  for (const rule of rules) addRule(rule);
-  describeBehaviour();
-}
-
-function addRule(rule) {
-  const row = $("rule-template").content.firstElementChild.cloneNode(true);
-  const select = row.querySelector(".rule-page");
-  select.replaceChildren(...deck.pages.map((one) => new Option(one.title, one.name)));
-  select.value = rule.page;
-  row.querySelector(".rule-entity").value = rule.entity;
-  row.querySelector(".rule-state").value = rule.state;
-  row.querySelector(".rule-remove").addEventListener("click", () => {
-    row.remove();
-    $("add-rule").focus();
-    behaviourEdited();
-  });
-  $("rules").append(row);
-  return row;
-}
+const noteBehaviour = (body) => { behaviour = body; };
 
 function watchedHint(id) {
   const entity = readables.get(id);
@@ -719,392 +727,276 @@ function watchedHint(id) {
   return id && readables.size ? "Not among the suggested entities: check the id" : "";
 }
 
-function describeBehaviour() {
-  $("rest-part").hidden = !$("rest").checked;
-  $("rest-dim-value").textContent = `${$("rest-dim").value}%`;
-  const quiet = $("quiet-entity").value.trim();
-  $("quiet-entity-hint").textContent = watchedHint(quiet);
-  $("quiet-state-part").hidden = !quiet;
-  [...$("rules").children].forEach((row, at) => {
-    row.setAttribute("aria-label", `Rule ${at + 1}`);
-    row.querySelector(".rule-hint").textContent = watchedHint(row.querySelector(".rule-entity").value.trim());
+function drawBehaviour() {
+  if (!shell || !deck) return;
+  shell.mountBehaviour($("behaviour-fields"), {
+    key: behaviourKey,
+    tab: settingsTab,
+    initial: shell.startFields(deck.behaviour, deck.pages.map((one) => ({ name: one.name, title: one.title }))),
+    hint: watchedHint,
+    onChange: noteBehaviour,
+    onEdit: behaviourEdited,
   });
 }
 
-// What is written in a box for minutes: empty is never; anything unreadable is refused by the server.
-const minutes = (input) => (input.validity.badInput ? -1 : input.value === "" ? null : Number(input.value));
-
-function behaviourForm() {
-  const from = $("quiet-from").value;
-  const to = $("quiet-to").value;
-  return {
-    standby: !$("rest").checked ? null : {
-      after: minutes($("rest-after")),
-      dim: Number($("rest-dim").value),
-      offAfter: minutes($("rest-off")),
-      hours: from || to ? `${from}-${to}` : "",
-      entity: $("quiet-entity").value.trim(),
-      state: $("quiet-state").value,
-    },
-    homeAfter: minutes($("home-after")),
-    // Empty is the usual ten seconds.
-    knobSeconds: $("knob-seconds").validity.badInput ? -1 : Number($("knob-seconds").value || 10),
-    rules: [...$("rules").children].map((row) => ({
-      entity: row.querySelector(".rule-entity").value.trim(),
-      state: row.querySelector(".rule-state").value,
-      page: row.querySelector(".rule-page").value,
-    })),
-  };
+function fillBehaviour() {
+  const shown = JSON.stringify([deck.behaviour, deck.pages.map((one) => [one.name, one.title])]);
+  if (behaviourTyped || shown !== behaviourShown) {
+    behaviourKey++;
+    behaviourTyped = false;
+  }
+  behaviourShown = shown;
+  drawBehaviour();
 }
 
 function behaviourEdited() {
+  behaviourTyped = true;
   $("behaviour-form").dispatchEvent(new Event("input"));
 }
 
-function fillIcon(id, binding) {
-  $(id).value = binding.icon;
-  if (binding.icon) knownIcons.add(binding.icon);
-  $(`${id}-hint`).textContent = binding.customIcon ? "An image file is set in keys.yaml. It stays unless you choose an icon here." : "";
-  $(`${id}s`).replaceChildren();
+/* The brightness slider saves when it is let go. */
+function drawBrightness() {
+  if (!shell || !deck) return;
+  shell.mountBrightness($("brightness-fields"), {
+    value: deck.brightness,
+    locked: writing || !!saveSync || !!conflict || !deck.version,
+    onCommit: saveBrightness,
+  });
 }
 
 function closeInspector() {
   selected = opened = null;
+  firstKey = conflict = null;
   half.clear();
   dirty = false;
-  $("title").textContent = "Nothing chosen";
+  $("title").textContent = deck ? pageTitle(deck.page) : "DeckHA";
   $("where").textContent = "";
   $("key-preview").hidden = $("screen").hidden = true;
   closeMenus();
   for (const id of Object.values(FORMS)) $(id).hidden = true;
   $("inspector").classList.remove("open");
   document.body.classList.remove("sheet");
+  if (deck) drawPageSummary();
 }
 
-$("close").addEventListener("click", () => {
+function closePanel() {
   if (!mayLeave()) return;
   closeInspector();
   draw();
-});
+}
 
-for (const id of ["settings", "settings-below"]) {
-  $(id).addEventListener("click", () => {
-    if (!deck || (selected && selected.kind === "settings") || !mayLeave()) return;
-    select({ kind: "settings" });
+function openSettings() {
+  if (!deck || (selected && selected.kind === "settings") || !mayLeave()) return;
+  select({ kind: "settings" });
+}
+
+/* The fields of the wide window are a component (ui/window.mjs). */
+let windowKey = 0;
+let windowShow = "values"; // the view being looked at
+let windowModel = null; // the body to save, as the fields last said it
+let windowThumbs = {}; // urls of how the values would look in each style
+const noteWindow = (body) => { windowModel = body; };
+
+function setThumbs(faces) {
+  for (const url of Object.values(windowThumbs)) URL.revokeObjectURL(url);
+  windowThumbs = {};
+  for (const [style, picture] of Object.entries(faces)) if (picture) windowThumbs[style] = URL.createObjectURL(picture);
+  drawWindowForm();
+}
+
+const listOf = (source, domain) => [...source.values()].filter((entity) => entity.domain === domain).map((entity) => [entity.id, entity.name || entity.id]);
+
+function drawWindowForm() {
+  if (!shell || !deck || selected?.kind !== "window") return;
+  const settings = deck.window;
+  const further = deck.page !== HOME;
+  shell.mountWindow($("window-fields"), {
+    key: windowKey,
+    initial: shell.windowStart(settings, further),
+    signature: JSON.stringify([deck.page, settings]),
+    home: !further,
+    players: listOf(entities, "media_player"),
+    weathers: listOf(readables, "weather"), // a weather entity is read, not acted on
+    entity: (id) => readables.get(id),
+    entitiesKnown: readables.size > 0,
+    thumbs: windowThumbs,
+    show: windowShow,
+    onChange: noteWindow,
+    onShow(view) { windowShow = view; drawWindowForm(); },
   });
 }
 
-/* --- what the panel says about the choices --- */
+/* The fields of a key are a component (ui/controls.mjs). */
+let keyKey = 0;
+let keyModel = null; // the body to save, as the fields last said it
+let keyThumbs = {}; // urls of the pictures the last preview drew for the form
+let keyView = { cut: false, styleHint: "", gaugeDisabled: false };
+let keyGuide = false;
+const noteKey = (body) => { keyModel = body; };
 
-function entityHint(input, hint) {
-  const id = $(input).value.trim();
-  const entity = entities.get(id);
-  let text = "";
-  if (entity) text = `${entity.name || id} (${entity.domain})`;
-  else if (id && entities.size) text = "Home Assistant has no entity with this id that can be used here";
-  $(hint).textContent = text;
-  return entity;
+// What the last preview says about the key, for the form to show.
+function setKeyView({ faces, ...view }) {
+  keyView = { ...keyView, ...view };
+  for (const url of Object.values(keyThumbs)) URL.revokeObjectURL(url);
+  keyThumbs = {};
+  for (const [name, picture] of Object.entries(faces || {})) if (picture) keyThumbs[name] = URL.createObjectURL(picture);
+  drawKey();
 }
 
-const held = (prefix) => document.querySelector(`input[name=${prefix}press-how]:checked`).value === "hold";
-
-function setHold(prefix, on) {
-  document.querySelector(`input[name=${prefix}press-how][value="${on ? "hold" : ""}"]`).checked = true;
+// A search of icons also draws the key when what was typed turns out to be an icon.
+async function searchKeyIcons(text) {
+  const found = await searchIconNames(text);
+  if (knownIcons.has(text)) preview(0);
+  return found;
 }
 
-function holdHint(prefix, entity, what) {
-  const shows = entity && ["number", "input_number"].includes(entity.domain);
-  const text = shows
-    ? "A number only shows its value: pressing does nothing. Turn a knob to set it."
-    : entity && entity.risk
-    ? `Choose Hold here (${entity.risk}): a ${what} that acts at once is refused.`
-    : held(prefix) ? "The same action, only after 1 second of holding, so it is not run by mistake. There is no second action."
-      : "Runs as soon as it is pressed.";
-  $(`${prefix}hold-hint`).textContent = text;
-}
-
-// The media players to choose from, keeping one that Home Assistant does not list now.
-function players() {
-  const select = $("player");
-  const wanted = select.dataset.wanted || "";
-  const list = [...entities.values()].filter((entity) => entity.domain === "media_player").map((entity) => [entity.id, entity.name || entity.id]);
-  if (wanted && !list.some(([id]) => id === wanted)) list.push([wanted, wanted]);
-  const signature = JSON.stringify(list);
-  if (select.dataset.signature === signature) return;
-  select.dataset.signature = signature;
-  choices("player", [["", "None"], ...list], wanted);
-}
-
-function describeWindow() {
-  players();
-  const playing = document.querySelector("input[name=view][value=playing]").checked;
-  $("player-hint").textContent = playing && !$("player").value ? "Choose one, or there is never a track to show" : "Whose track is shown";
-  const mine = deck.page === HOME || $("own").checked;
-  const style = chosen("values-style") || "";
-  for (const number of VALUES) {
-    const input = $(`value-${number}`);
-    const label = $(`value-${number}-label`);
-    const id = input.value.trim();
-    const entity = readables.get(id);
-    input.disabled = label.disabled = !mine;
-    $(`value-${number}-more`).hidden = !id;
-    const range = $(`value-${number}-min`).closest(".range");
-    range.hidden = style === "numbers";
-    for (const limit of range.querySelectorAll("input")) limit.disabled = !mine;
-    label.placeholder = (entity && entity.name) || "The one from Home Assistant";
-    $(`value-${number}-hint`).textContent = entity ? `${entity.name || id} (${entity.domain})` : id && readables.size ? "Home Assistant has no entity with this id that can be shown here" : "";
-    const limits = [$(`value-${number}-min`).value, $(`value-${number}-max`).value];
-    const level = style !== "numbers" && limits.some((one) => one !== "") ? ` · ${limits.map((one) => one || "auto").join(" to ")}` : "";
-    $(`value-${number}-sum`).textContent = !mine ? "as on the first page" : id ? `${label.value || label.placeholder}${level}` : "empty";
+// The code of an alarm panel goes to the Pi and is never read back: only "there is one" is.
+function showAlarmCodeState(id, set) {
+  for (const list of [entities, readables]) {
+    const panel = list.get(id);
+    if (panel?.code) list.set(id, { ...panel, code: { ...panel.code, set, error: null } });
   }
-  $("values-style-hint").textContent = style === "big" ? "Only value 1 is shown"
-    : style === "numbers" ? "" : "A level needs a minimum and a maximum: percentages and temperatures have usual ones";
+  drawKey();
+  drawAlarmSettings();
 }
 
-function describe() {
-  if (!deck) return;
-  if (selected && selected.kind === "window") describeWindow();
-  if (selected && selected.kind === "page") describePage();
-  describeParts();
-  $("label").placeholder = describeDoes("", "key");
-  offerAdjust("adjust", $("entity").value.trim(), chosen("does") === "entity" && chosen("style") === "gauge");
-  describeKnobs();
-  describeName();
-  $("naming-sum").textContent = `${$("label").value || $("label").placeholder || "automatic"} · ${$("icon").value ? "chosen icon" : "automatic icon"}`;
-  $("button-label").placeholder = describeDoes("button-", "button");
-
-  const press = document.querySelector("input[name=press]:checked").value;
-  const turned = entityHint("turn", "turn-hint");
-  const kind = TURNABLE[$("turn").value.trim().split(".")[0]];
-  const colour = offerAdjust("dial-adjust", $("turn").value.trim());
-  const what = colour ? "colour temperature" : kind && kind[0];
-  if (turned && kind) $("turn-hint").textContent = `${turned.name || turned.id}: turning sets the ${what}`;
-  else if (turned) $("turn-hint").textContent = "A knob can only adjust lights, fans, numbers, media players, thermostats and covers";
-  $("step").placeholder = colour ? "Default: 100 K" : !kind ? "Default" : kind[1] ? `Default: ${kind[1]}${kind[2]}` : "Default: the entity's own";
-  $("dial-label").placeholder = turned ? turned.name : "";
-  $("press-other").hidden = press !== "other";
-  const other = entityHint("press-entity", "press-hint");
-  const pushed = press === "other" ? other : press === "same" ? turned : null;
-  holdHint("dial-", pushed, "push");
-  $("dial-hold-part").hidden = press === "none";
-}
-
-/* --- the dot of a page --- */
-
-function addDotRow(value = "") {
-  const input = document.createElement("input");
-  input.value = value;
-  input.setAttribute("list", "readables");
-  input.setAttribute("aria-label", `Entity ${$("dot-entities").children.length + 1} that lights the dot`);
-  input.placeholder = "Type a name or an id";
-  input.autocomplete = "off";
-  input.autocapitalize = "off";
-  input.spellcheck = false;
-  $("dot-entities").append(input);
-}
-
-// One field for each chosen entity, and an empty one for the next.
-function fillDot(ids) {
-  $("dot-entities").replaceChildren();
-  for (const id of [...ids, ""]) addDotRow(id);
-}
-
-function dotChosen() {
-  return [...new Set([...$("dot-entities").children].map((input) => input.value.trim()).filter(Boolean))];
-}
-
-function describePage() {
-  const mode = chosen("dot");
-  const found = deck.pages.find((one) => one.name === selected.index);
-  $("dot-part").hidden = mode !== "chosen";
-  let text = "No dot on the keys that open this page.";
-  if (mode === "chosen") {
-    const unknown = readables.size ? dotChosen().filter((id) => !readables.has(id)) : [];
-    text = unknown.length
-      ? `Home Assistant has no entity ${unknown.join(", ")}`
-      : "Lit while one of these is on. A cover counts while not closed, a number or sensor above zero. Empty a field to drop it.";
-  } else if (mode === "auto") {
-    text = "Lit while a light, switch, fan, playing media or working thermostat is on, here or in a sub-page opened from here.";
-    if (found && found.dot === true) {
-      const names = found.watched.map((id) => (readables.get(id) || {}).name || id);
-      text += names.length ? ` It counts: ${names.join(", ")}.` : " Nothing on this page counts yet.";
-    }
-  }
-  $("dot-hint").textContent = text;
-}
-
-$("dot-entities").addEventListener("input", () => {
-  const last = $("dot-entities").lastElementChild;
-  if (last.value.trim()) addDotRow();
-});
-
-// Choosing begins from what counts by itself.
-document.querySelector("input[name=dot][value=chosen]").addEventListener("change", () => {
-  const found = deck.pages.find((one) => one.name === selected.index);
-  if (found && found.dot === true && !dotChosen().length) fillDot(found.watched);
-  describePage();
-});
-
-/* --- the knobs a key takes when touched --- */
-
-const KNOBS = [0, 1, 2];
-const PARAMETERS = { brightness: "Brightness", color_temp: "Colour temperature", color: "Colour", effect: "Effect", speed: "Speed", preset: "Preset", temperature: "Temperature", mode: "Mode", fan_mode: "Fan", volume: "Volume", track: "Track, next or previous", source: "Source" };
-const TUNABLE = ["light", "fan", "climate", "media_player"];
-const ACTIVATE = {
-  first: "Off: the touch switches it on and takes the knobs. On: the first touch takes them, the second switches it off.",
-  every: "Every touch does the action and takes the knobs.",
-  turning_on: "The knobs are taken when the touch switches it on. Switching it off gives them back.",
-  only: "The touch takes the knobs without acting. Press one of them to do the action.",
-};
-// A player is not switched on by its usual action: it plays.
-const ACTIVATE_PLAYER = {
-  first: "Not playing: the touch plays and takes the knobs. Playing: the first touch takes them, the second pauses.",
-  turning_on: "The knobs are taken when the touch starts playing. Pausing gives them back.",
-};
-// Next track, volume up and the like: they neither start nor pause anything.
-const ACTIVATE_COMMAND = {
-  first: "Not playing: the touch does the action and takes the knobs. Playing: the first touch takes them, the second does the action.",
-  turning_on: "This action never starts the player, so the knobs would not be taken: choose another.",
+const alarmCodes = {
+  async save(id, code) {
+    const reply = await call("PUT", `/api/alarm-codes/${id}`, { code });
+    showAlarmCodeState(id, reply.set);
+  },
+  async clear(id) {
+    const reply = await call("DELETE", `/api/alarm-codes/${id}`);
+    showAlarmCodeState(id, reply.set);
+  },
 };
 
-function fillKnobs(binding) {
-  for (const number of KNOBS) {
-    const select = $(`knob-${number}`);
-    select.dataset.signature = "";
-    select.dataset.wanted = (binding.knobs && binding.knobs[number]) || "";
-    select.replaceChildren();
-  }
-  $("activate").value = binding.activate || "first";
+function drawAlarmSettings() {
+  const panels = settingsTab === "home" && selected?.kind === "settings"
+    ? [...entities.values()].filter((entity) => entity.code)
+    : [];
+  shell?.mountAlarmSettings($("alarm-settings"), panels, alarmCodes);
 }
 
-// Offered for lamps, fans, thermostats and players that have something to adjust, and kept where
-// the file says so.
-function describeKnobs() {
-  const id = $("entity").value.trim();
-  const entity = entities.get(id);
-  const kind = id.split(".")[0];
-  const written = opened && opened.entity.split(".")[0] === kind;
-  const wanted = KNOBS.map((number) => $(`knob-${number}`).dataset.wanted || "");
-  let offered = TUNABLE.includes(kind) ? (entity && entity.knobs) || [] : [];
-  if (written) offered = [...new Set([...offered, ...Object.values(opened.knobs || {})])];
-  $("knobs-part").hidden = chosen("does") !== "entity" || !offered.length;
-  for (const number of KNOBS) {
-    const select = $(`knob-${number}`);
-    const signature = offered.join();
-    if (select.dataset.signature !== signature) {
-      select.dataset.signature = signature;
-      choices(select.id, [["", "As on the page"], ...offered.map((one) => [one, PARAMETERS[one] || one])], wanted[number]);
-    }
-  }
-  const taken = KNOBS.map((number) => $(`knob-${number}`).value).filter(Boolean);
-  $("knobs-sum").textContent = taken.map((one) => PARAMETERS[one] || one).join(", ") || "none";
-  $("activate-part").hidden = !taken.length;
-  $("activate").disabled = held("");
-  const words = kind !== "media_player" ? {} : $("service").value ? ACTIVATE_COMMAND : ACTIVATE_PLAYER;
-  $("activate-hint").textContent = held("")
-    ? "Hold 1 s is chosen: a touch only takes the knobs, holding does the action."
-    : words[$("activate").value] || ACTIVATE[$("activate").value];
-  $("mode-hint").hidden = !taken.includes("mode");
-  $("mode-hint").textContent = `A mode that switches the thermostat on waits until its knob is ${held("") ? "held 1 s" : "pressed"}.`;
-}
-
-// A parameter is on one knob: choosing it again moves it.
-for (const number of KNOBS) {
-  $(`knob-${number}`).addEventListener("input", () => {
-    const select = $(`knob-${number}`);
-    select.dataset.wanted = select.value;
-    for (const other of KNOBS) {
-      const one = $(`knob-${other}`);
-      if (other !== number && select.value && one.value === select.value) one.value = one.dataset.wanted = "";
-    }
+function drawKey() {
+  if (!shell || !deck || selected?.kind !== "key") return;
+  const binding = opened || { entity: "", page: "", label: "", icon: "", style: "", hold: false, customIcon: false };
+  if (binding.icon) knownIcons.add(binding.icon);
+  const { subs, moves } = doesPages(binding);
+  shell.mountKey($("key-fields"), {
+    key: keyKey,
+    initial: shell.keyStart(binding, deck.pages),
+    signature: JSON.stringify([deck.page, selected.index, opened]),
+    subs,
+    moves,
+    entity: (id) => entities.get(id),
+    readable: (id) => readables.get(id),
+    entitiesKnown: entities.size > 0,
+    opened,
+    customIcon: Boolean(binding.customIcon),
+    search: searchKeyIcons,
+    view: { ...keyView, thumbs: keyThumbs },
+    alarm: alarmCodes,
+    guide: keyGuide ? "Choose an entity and an action. Check the preview, then select Save to deck." : "",
+    onChange: noteKey,
   });
 }
 
-function readKnobs() {
-  if ($("knobs-part").hidden) return { knobs: null, activate: null };
-  const knobs = Object.fromEntries(KNOBS.map((number) => [number, $(`knob-${number}`).value]).filter(([, value]) => value));
-  return { knobs, activate: Object.keys(knobs).length ? $("activate").value : null };
+/* The fields of a knob and of a button are components (ui/controls.mjs). */
+let dialKey = 0;
+let dialModel = null;
+let buttonKey = 0;
+let buttonModel = null;
+const noteDial = (body) => { dialModel = body; };
+const noteButton = (body) => { buttonModel = body; };
+
+// The pages a key or a button can open or go to, keeping one written in the file that is gone.
+function doesPages(binding) {
+  const others = deck.pages.filter((one) => one.name !== deck.page);
+  const subs = others.filter((one) => one.sub).map((one) => [one.name, one.title]);
+  const moves = [...Object.entries(MOVES), ...others.filter((one) => !one.sub).map((one) => [one.name, one.title])];
+  const target = binding.page || "";
+  const known = deck.pages.find((one) => one.name === target);
+  if (target && !known?.sub && !moves.some(([value]) => value === target)) moves.push([target, pageTitle(target)]);
+  if (target && known?.sub && !subs.some(([value]) => value === target)) subs.push([target, pageTitle(target)]);
+  return { subs, moves };
 }
 
-// Offered for lamps that have a colour temperature; says whether it is the one chosen.
-function offerAdjust(id, typed, wanted = true) {
-  const entity = entities.get(typed);
-  // A lamp Home Assistant does not list now keeps what was chosen for it.
-  const may = entity ? entity.colorTemp : typed.startsWith("light.") && $(id).value;
-  $(`${id}-part`).hidden = !(wanted && may);
-  return chosenAdjust(id) === "color_temp";
+function drawDial() {
+  if (!shell || !deck || selected?.kind !== "dial") return;
+  const binding = opened || { turn: "", step: null, press: "same", pressEntity: "", label: "", icon: "", hold: false, customIcon: false };
+  shell.mountDial($("dial-fields"), {
+    key: dialKey,
+    initial: shell.dialStart(binding),
+    signature: JSON.stringify([deck.page, selected.index, opened]),
+    turnable: TURNABLE,
+    entity: (id) => entities.get(id),
+    entitiesKnown: entities.size > 0,
+    customIcon: Boolean(binding.customIcon),
+    search: searchIconNames,
+    onChange: noteDial,
+  });
 }
 
-const chosenAdjust = (id) => ($(`${id}-part`).hidden ? "" : $(id).value);
+function drawButton() {
+  if (!shell || !deck || selected?.kind !== "button") return;
+  const binding = opened || { entity: "", page: "", label: "", hold: false };
+  const { subs, moves } = doesPages(binding);
+  shell.mountButton($("button-fields"), {
+    key: buttonKey,
+    initial: { ...shell.doesStart(binding, deck.pages), label: binding.label },
+    signature: JSON.stringify([deck.page, selected.index, opened]),
+    subs,
+    moves,
+    entity: (id) => entities.get(id),
+    entitiesKnown: entities.size > 0,
+    opened,
+    onChange: noteButton,
+  });
+}
 
-function readDoes(prefix) {
-  const mode = chosen(`${prefix}does`);
-  if (mode !== "entity") return { entity: "", page_to: $(`${prefix}${mode}-target`).value, hold: false };
-  return {
-    entity: $(`${prefix}entity`).value.trim(),
-    service: $(`${prefix}service-part`).hidden ? null : $(`${prefix}service`).value,
-    hold: held(prefix),
-  };
+/* --- the fields of a page are a component (ui/page.mjs) --- */
+
+let pageKey = 0;
+let pageModel = null; // the body to save, as the fields last said it
+const notePage = (body) => { pageModel = body; };
+
+async function searchIconNames(text) {
+  const found = await call("GET", `/api/icons?q=${encodeURIComponent(text)}`);
+  for (const icon of found) knownIcons.add(icon.name);
+  return found;
+}
+
+function drawPage(name = selected?.index) {
+  if (!shell || !deck || selected?.kind !== "page") return;
+  shell.mountPage($("page-fields"), {
+    key: pageKey,
+    home: name === HOME,
+    found: deck.pages.find((one) => one.name === name),
+    entity: (id) => readables.get(id),
+    entitiesKnown: readables.size > 0,
+    search: searchIconNames,
+    onChange: notePage,
+  });
 }
 
 const READ = {
   key() {
-    const does = readDoes("");
-    return {
-      ...does,
-      label: $("label").value,
-      icon: iconValue("icon"),
-      style: does.page_to === undefined ? chosen("style") : "",
-      adjust: does.page_to === undefined ? chosenAdjust("adjust") : "",
-      ...(does.page_to === undefined ? readKnobs() : {}),
-      hide: partRows().filter((row) => !row.querySelector("input").checked).map((row) => row.dataset.part),
-      order: partRows().map((row) => row.dataset.part),
-    };
+    return keyModel;
   },
   dial() {
-    const press = document.querySelector("input[name=press]:checked").value;
-    return {
-      turn: $("turn").value.trim(),
-      step: $("step").value === "" ? null : Number($("step").value),
-      adjust: chosenAdjust("dial-adjust"),
-      press,
-      pressEntity: press === "other" ? $("press-entity").value.trim() : "",
-      label: $("dial-label").value,
-      icon: iconValue("dial-icon"),
-      hold: press !== "none" && held("dial-"),
-    };
+    return dialModel;
   },
   button() {
-    return { ...readDoes("button-"), label: $("button-label").value };
+    return buttonModel;
   },
   window() {
-    const checked = [...document.querySelectorAll("input[name=view]:checked")].map((box) => box.value);
-    // The order written in the file stays; a view switched on goes last.
-    const kept = deck.window.views.filter((view) => checked.includes(view));
-    const limit = (id) => ($(id).value === "" ? null : Number($(id).value));
-    const values = VALUES.map((number) => ({
-      entity: $(`value-${number}`).value.trim(),
-      label: $(`value-${number}-label`).value,
-      icon: iconOf($(`value-${number}`).value.trim()),
-      min: limit(`value-${number}-min`),
-      max: limit(`value-${number}-max`),
-    }));
-    return {
-      views: [...kept, ...checked.filter((view) => !kept.includes(view))],
-      player: $("player").value,
-      preferred: $("preferred").value,
-      style: chosen("values-style"),
-      values: deck.page === HOME || $("own").checked ? values.filter((value) => value.entity) : null,
-    };
+    const body = windowModel;
+    // An icon written for a value in keys.yaml stays with it: the editor has no field for it.
+    return { ...body, values: body.values && body.values.map((value) => ({ ...value, icon: iconOf(value.entity) })) };
   },
   page() {
-    const mode = chosen("dot");
-    return {
-      title: $("page-title").value,
-      sub: selected.index !== HOME && chosen("kind") === "sub",
-      icon: $("page-icon").value.trim(),
-      dot: mode === "chosen" ? dotChosen() : mode === "auto",
-    };
+    return pageModel;
   },
 };
 
@@ -1114,22 +1006,45 @@ function iconOf(entity) {
   return (found && found.icon) || null;
 }
 
-function iconValue(id) {
-  const custom = opened && opened.customIcon && !$(id).value;
-  return custom ? null : $(id).value.trim();
+/* The buttons and the message of each form are components (ui/forms.mjs); this is what they say. */
+const FORM_UI = {
+  "key-form": { remove: { label: "Remove key", hidden: true }, save: "Save to deck" },
+  "dial-form": { remove: { label: "Remove knob", hidden: true }, save: "Save to deck" },
+  "button-form": { remove: { label: "Remove button", hidden: true }, save: "Save to deck" },
+  "window-form": { remove: null, save: "Save to deck" },
+  "page-form": { remove: { label: "Remove page", hidden: true }, save: "Save" },
+  "behaviour-form": { remove: null, save: "Save", wide: true },
+  "connection-form": {},
+  "brightness-form": {},
+};
+for (const ui of Object.values(FORM_UI)) Object.assign(ui, { armed: false, saving: false, text: "", done: false });
+
+function drawForm(id) {
+  const ui = FORM_UI[id];
+  if (!shell || !ui) return;
+  const locked = writing || !!saveSync || !deck?.version || !!conflict;
+  if (ui.save) {
+    shell.mountActions($(`${id}-actions`), {
+      remove: ui.remove, save: ui.save, wide: ui.wide, armed: ui.armed, saving: ui.saving, locked, onRemove: () => removeFrom(id),
+    });
+  }
+  shell.mountMessage($(`${id}-message`), { text: ui.text, done: ui.done });
+}
+
+function drawForms() {
+  for (const id of Object.keys(FORM_UI)) drawForm(id);
 }
 
 function say(text, done, form = currentForm()) {
-  for (const message of document.querySelectorAll("#inspector .message")) message.textContent = "";
-  const message = form && form.querySelector(".message");
-  if (!message) return;
-  message.textContent = text;
-  message.className = done ? "message done" : "message";
+  for (const ui of Object.values(FORM_UI)) ui.text = ui.done = "";
+  const ui = form && FORM_UI[form.id];
+  if (ui) Object.assign(ui, { text, done: Boolean(done) });
+  drawForms();
 }
 
 function shownMessage() {
   const form = currentForm();
-  return form ? form.querySelector(".message").textContent : "";
+  return (form && FORM_UI[form.id]?.text) || "";
 }
 
 // Show a picture the server has drawn, or nothing; the one shown before is let go.
@@ -1154,22 +1069,13 @@ async function drawn(url, body) {
 }
 
 function levelHint(level, wanted) {
-  const entity = entities.get($("entity").value.trim());
+  const entity = entities.get(keyModel.entity);
   const number = entity && ["number", "input_number"].includes(entity.domain);
-  if (number && !$("service").value) return "A number is always drawn as a level.";
+  if (number && !keyModel.service) return "A number is always drawn as a level.";
   const name = (entity && entity.name) || "This";
   if (level === "never") return `${name} has no level to show here.${wanted ? " The key stays as Icon." : ""}`;
   if (level === "later") return `No level right now (off or not reported): the key looks like Icon until there is one.`;
   return "Level draws the value with a bar: brightness, speed, volume, temperature or position.";
-}
-
-// What the Name field means, or that the key cannot show all of the name.
-function describeName(cut = nameCut) {
-  if (cut && !nameCut) $("naming").open = true;
-  nameCut = cut;
-  const usual = chosen("does") === "entity" ? "Empty: the name from Home Assistant, or of the action" : "Empty: the name of where it goes";
-  $("label-hint").textContent = cut ? "The name is cut on the key: type a shorter label here" : usual;
-  $("label-hint").classList.toggle("bad", cut);
 }
 
 function preview(delay = 350) {
@@ -1180,35 +1086,33 @@ function preview(delay = 350) {
     const body = READ.key();
     // Text still being searched is not an icon yet: draw the default meanwhile.
     if (body.icon && !knownIcons.has(body.icon)) body.icon = "";
-    if (!body.entity && !body.page_to) {
-      for (const id of ["preview", "thumb-tile", "thumb-gauge", "held-preview"]) show(id, null);
-      describeName(false);
-      document.querySelector("input[name=style][value=gauge]").disabled = false;
-      $("style-hint").textContent = "";
+    if (!body.entity && !body.page_to && !body.show) {
+      show("preview", null);
+      setKeyView({ cut: false, styleHint: "", gaugeDisabled: false, faces: {} });
       return;
     }
     const asked = ++previewAsked;
     const still = () => isSelected("key", index) && asked === previewAsked;
     const ask = (more) => drawn("/api/preview", { index, page: deck.page, ...body, ...more });
     try {
-      if (body.page_to) {
+      if (body.page_to || !body.entity) {
         const face = await ask({});
         if (still()) {
           show("preview", face.picture);
-          describeName(face.cut);
+          setKeyView({ cut: face.cut, styleHint: "", gaugeDisabled: false, faces: {} });
         }
       } else {
         const [tile, gauge, waiting] = await Promise.all([ask({ style: "" }), ask({ style: "gauge" }), body.hold ? ask({ held: true }) : null]);
         if (!still()) return;
         const wanted = body.style === "gauge";
         show("preview", (wanted ? gauge : tile).picture);
-        describeName((wanted ? gauge : tile).cut);
-        show("thumb-tile", tile.picture);
-        show("thumb-gauge", gauge.picture);
-        show("held-preview", waiting && waiting.picture);
-        // Not offered where there will never be a level; one already written can still be undone.
-        document.querySelector("input[name=style][value=gauge]").disabled = gauge.level === "never" && !wanted;
-        $("style-hint").textContent = levelHint(gauge.level, wanted);
+        setKeyView({
+          cut: (wanted ? gauge : tile).cut,
+          faces: { tile: tile.picture, gauge: gauge.picture, held: waiting && waiting.picture },
+          // Not offered where there will never be a level; one already written can still be undone.
+          gaugeDisabled: gauge.level === "never" && !wanted,
+          styleHint: levelHint(gauge.level, wanted),
+        });
       }
       // Only take down its own message: a refused save must stay readable.
       if (previewProblem && shownMessage() === previewProblem) say("");
@@ -1225,9 +1129,9 @@ function previewWindow(delay = 350) {
     const asked = ++windowAsked;
     const still = () => selected && selected.kind === "window" && asked === windowAsked;
     const form = READ.window();
-    const view = chosen("show");
+    const view = windowShow;
     // Limits being typed may not make sense yet.
-    const body = { view, values: form.values, player: form.player, style: form.style };
+    const body = { view, values: form.values, player: form.player, weather: form.weather, style: form.style };
     if (view === "clock") {
       show("window-preview", null);
       $("window-why").textContent = "The deck's own clock: it is not drawn here.";
@@ -1245,7 +1149,7 @@ function previewWindow(delay = 350) {
     }
     const faces = await Promise.all(STYLES.map((style) => drawn("/api/window/preview", { ...body, view: "values", style }).catch(() => null)));
     if (!still()) return;
-    STYLES.forEach((style, at) => show(`thumb-${style}`, faces[at] && faces[at].picture));
+    setThumbs(Object.fromEntries(STYLES.map((style, at) => [style, faces[at] && faces[at].picture])));
   }, delay);
 }
 
@@ -1254,37 +1158,9 @@ function edited(id) {
   dirty = true;
   disarm();
   say("");
-  describe();
-  if (id === "behaviour-form") describeBehaviour();
   if (selected && selected.kind === "key") preview();
   if (selected && selected.kind === "window") previewWindow();
 }
-
-// Choosing something that can open or unlock turns the long press on.
-function suggestHold(input, prefix, applies = () => true) {
-  $(input).addEventListener("input", () => {
-    if (!applies()) return;
-    const entity = entities.get($(input).value.trim());
-    if (entity && entity.risk) setHold(prefix, true);
-  });
-}
-suggestHold("entity", "");
-suggestHold("button-entity", "button-");
-for (const prefix of ["", "button-"]) {
-  $(`${prefix}service`).addEventListener("input", () => {
-    $(`${prefix}service`).dataset.wanted = $(`${prefix}service`).value;
-    const entity = entities.get($(`${prefix}entity`).value.trim());
-    const picked = entity && entity.actions.find((one) => one.service === $(`${prefix}service`).value);
-    if (picked && picked.risk) setHold(prefix, true);
-  });
-}
-suggestHold("press-entity", "dial-");
-suggestHold("turn", "dial-", () => document.querySelector("input[name=press]:checked").value === "same");
-
-$("player").addEventListener("input", () => { $("player").dataset.wanted = $("player").value; });
-// A step written for brightness means something else in kelvin, and the other way round.
-$("dial-adjust").addEventListener("input", () => { $("step").value = ""; });
-
 
 for (const id of ["key-form", "dial-form", "button-form", "window-form", "page-form", "behaviour-form", "connection-form"]) {
   $(id).addEventListener("input", (event) => {
@@ -1294,51 +1170,103 @@ for (const id of ["key-form", "dial-form", "button-form", "window-form", "page-f
   });
 }
 
-for (const id of ["icon", "dial-icon", "page-icon"]) {
-  $(id).addEventListener("input", () => {
-    clearTimeout(iconTimer);
-    iconTimer = setTimeout(() => searchIcons(id), 300);
-  });
-}
-
-async function searchIcons(id) {
-  const text = $(id).value.trim();
-  const list = $(`${id}s`);
-  if (text.length < 2) { list.replaceChildren(); return; }
-  const found = await call("GET", `/api/icons?q=${encodeURIComponent(text)}`).catch(() => []);
-  if (text !== $(id).value.trim()) return;
-  for (const icon of found) knownIcons.add(icon.name);
-  if (knownIcons.has(text)) preview(0);
-  list.replaceChildren(...found.map((icon) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = icon.glyph;
-    button.title = icon.name;
-    button.setAttribute("aria-label", icon.name);
-    button.addEventListener("click", () => {
-      $(id).value = icon.name;
-      list.replaceChildren();
-      edited();
-    });
-    return button;
-  }));
-}
-
 /* --- saving --- */
 
 function lockButtons() {
-  for (const button of document.querySelectorAll("#inspector .save, #inspector .remove, #pages .add, #pages .page-more, #page-menu button, #undo, #restore-pick")) {
-    button.disabled = writing || !deck || !deck.version;
+  for (const button of document.querySelectorAll("#pages .add, #pages .page-more, #page-menu button, #restore-pick")) {
+    button.disabled = writing || !!saveSync || !deck?.version || (!!conflict && $("inspector").contains(button));
   }
   if (deck) drawArrange();
-  $("brightness").disabled = writing || !deck || !deck.version;
+  drawBrightness();
+  drawTold();
+  drawForms();
+}
+
+function drawSaveRecovery() {
+  const pending = saveSync && saveSync.target === selected;
+  $("save-recovery").hidden = !(pending || conflict);
+  const message = pending
+    ? "Configuration saved. The editor could not confirm the latest state."
+    : conflict?.canKeep
+      ? "The saved configuration changed while you were editing. Compare the saved values below with your draft in the form before saving again."
+      : conflict
+        ? "The saved configuration changed while you were editing. Your draft is still here. Load the latest version before making another change."
+        : "";
+  shell?.mountSaveRecovery($("save-recovery"), {
+    text: message,
+    changes: conflict?.changes ?? [],
+    show: { retry: Boolean(pending), keep: Boolean(conflict?.canKeep), load: Boolean(conflict), changes: Boolean(conflict?.canKeep) },
+    onRetry: refresh,
+    onKeep: keepDraft,
+    onLoad: loadSaved,
+  });
+}
+
+function showConflict(target) {
+  const samePage = deck.page === page;
+  const group = { key: "keys", dial: "dials", button: "buttons" }[target.kind];
+  const canKeep = Boolean(group && samePage);
+  const changes = [];
+  conflict = { target, version: deck.version, canKeep, samePage, changes };
+  if (!canKeep) return;
+  const binding = deck[group][target.index].binding;
+  const labels = {
+    entity: "Entity", service: "Action", page: "Target page", label: "Label", icon: "Icon",
+    customIcon: "Custom image", style: "Look", adjust: "Parameter", knobs: "Knob assignments",
+    activate: "How the key activates the knobs", hold: "Hold required", hide: "Hidden parts",
+    order: "Order of parts", turn: "Turn controls", step: "Step", press: "Push action",
+    pressEntity: "Push controls", pressService: "Push command",
+  };
+  const changed = Object.keys(labels).filter((key) =>
+    JSON.stringify(opened?.[key]) !== JSON.stringify(binding?.[key]));
+  const add = (name, value) => changes.push([name, value]);
+  if (!changed.length) add("Saved control", "Unchanged. Another part of the configuration was edited.");
+  else if (!binding) add("Saved control", "Empty");
+  else for (const key of changed) {
+    const value = binding[key];
+    add(labels[key], value == null || value === "" ? "Default" :
+      typeof value === "boolean" ? value ? "Yes" : "No" :
+      typeof value === "object" ? JSON.stringify(value) : String(value));
+  }
+}
+
+function keepDraft() {
+  if (!conflict?.canKeep) return;
+  version = conflict.version;
+  conflict = null;
+  draw();
+  say("Draft kept. Select Save to deck to apply it.");
+  currentForm().querySelector(".save").focus();
+}
+
+async function loadSaved() {
+  if (!conflict) return;
+  const { target, samePage } = conflict;
+  await refresh();
+  if (hostError || selected !== target || !deck?.version) return;
+  conflict = null;
+  half.clear();
+  if (!samePage || (target.kind === "page" && target.index !== ADD &&
+      !deck.pages.some((entry) => entry.name === target.index))) {
+    closeInspector();
+    draw();
+    return;
+  }
+  select(target, true);
+  currentForm().querySelector(".save")?.focus();
 }
 
 async function write(request, done, form = currentForm()) {
-  if (writing) return false;
+  if (writing || saveSync || conflict || !deck?.version) return false;
   const target = selected;
+  const ui = FORM_UI[form.id];
   writing = true;
+  refreshRequest++;
+  clearTimeout(timer);
   tell("");
+  say("", false, form);
+  $("saving").hidden = false;
+  if (ui?.save) ui.saving = true;
   // Nothing can be typed while saving: it would be lost when the answer fills the form again.
   form.inert = true;
   lockButtons();
@@ -1347,30 +1275,51 @@ async function write(request, done, form = currentForm()) {
     // Another control may have been chosen meanwhile: what is typed there is not saved.
     if (target === selected) {
       half.delete(form.id);
-      dirty = false;
+      dirty = half.size > 0;
     }
-    deck = await read();
-    if (target === selected) {
-      select(target, true);
-      say(done, true, form);
+    try {
+      const answer = await read();
+      if (!answer.version) throw new Error("Cannot read saved configuration");
+      deck = answer;
+      hostError = "";
+      status("");
+      if (target === selected) {
+        select(target, true);
+        say(done, true, form);
+      }
+    } catch (error) {
+      if (error.status !== 401) {
+        saveSync = { target, done, form };
+        if (target !== selected) tell("Configuration saved. Checking the latest state.");
+      }
     }
     return true;
   } catch (error) {
     if (target !== selected) return false;
-    say(error.message, false, form);
     if (error.status === 409) {
-      // Keep what was typed: saving again applies it to the file as it is now.
-      deck = await read().catch(() => deck);
-      version = deck.version;
-      say("keys.yaml changed meanwhile. Check your choices and press again.", false, form);
+      const latest = await read().catch(() => null);
+      if (target === selected && latest?.version) {
+        deck = latest;
+        dirty = true;
+        showConflict(target);
+      } else {
+        say("The configuration changed. Your draft is still here. Check the connection and try again to review the saved version.", false, form);
+      }
+    } else {
+      say(error.status === 0
+        ? "DeckHA did not confirm the save. Your draft is still here. Check the connection and try again."
+        : error.message, false, form);
     }
     return false;
   } finally {
     writing = false;
     form.inert = false;
+    if (ui) ui.saving = false;
+    $("saving").hidden = true;
     if (deck) {
       lockButtons();
       draw();
+      if (target === selected && (saveSync || conflict)) $("save-recovery").focus();
       clearTimeout(timer);
       timer = setTimeout(refresh, 800);
     }
@@ -1384,24 +1333,13 @@ for (const kind of Object.keys(PLACES)) {
   const place = () => `/api/${PLACES[kind]}/${selected.index}`;
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    write(() => call("PUT", place(), { version, page: deck.page, ...READ[kind]() }), "Saved. The deck is updated.");
-  });
-  const remove = form.querySelector(".remove");
-  remove.addEventListener("click", () => {
-    if (!remove.dataset.armed) {
-      remove.dataset.armed = remove.textContent;
-      remove.textContent = "Press again to remove";
-      return;
-    }
-    disarm();
-    const gone = write(() => call("DELETE", `${place()}?version=${encodeURIComponent(version)}&page=${encodeURIComponent(deck.page)}`), "");
-    gone.then((done) => { if (done) tell("Removed. The deck is updated.", false, deck.version); });
+    write(() => call("PUT", place(), { version, page: deck.page, ...READ[kind]() }), "Configuration saved.");
   });
 }
 
 $("window-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  write(() => call("PUT", "/api/window", { version, page: deck.page, ...READ.window() }), "Saved. The deck is updated.");
+  write(() => call("PUT", "/api/window", { version, page: deck.page, ...READ.window() }), "Configuration saved.");
 });
 
 $("page-form").addEventListener("submit", async (event) => {
@@ -1413,70 +1351,73 @@ $("page-form").addEventListener("submit", async (event) => {
   }
   const body = { version, ...READ.page() };
   const added = await write(async () => { page = (await call("POST", "/api/pages", body)).name; }, "");
-  if (added) {
+  if (added && deck && !saveSync) {
     closeInspector();
     draw();
   }
 });
 
-$("page-form").querySelector(".remove").addEventListener("click", async (event) => {
-  const remove = event.currentTarget;
-  if (!remove.dataset.armed) {
-    remove.dataset.armed = remove.textContent;
-    remove.textContent = "Press again to remove";
+// The second press of a remove button does it; the first only asks.
+function removeFrom(id) {
+  const ui = FORM_UI[id];
+  if (!ui.armed) {
+    ui.armed = true;
+    drawForm(id);
     return;
   }
   disarm();
+  if (id === "page-form") removePage();
+  else removeControl(Object.keys(PLACES).find((kind) => FORMS[kind] === id));
+}
+
+function removeControl(kind) {
+  const place = `/api/${PLACES[kind]}/${selected.index}`;
+  const gone = write(() => call("DELETE", `${place}?version=${encodeURIComponent(version)}&page=${encodeURIComponent(deck.page)}`), "");
+  gone.then((done) => { if (done && deck && !saveSync) tell("Removed.", false, deck.version); });
+}
+
+async function removePage() {
   const name = selected.index;
   const removed = await write(async () => {
     await call("DELETE", `/api/pages/${name}?version=${encodeURIComponent(version)}`);
     page = HOME;
   }, "");
-  if (removed) {
+  if (removed && deck && !saveSync) {
     closeInspector();
     draw();
     tell("Page removed.", false, deck.version);
   }
-});
+}
 
 function disarm() {
-  for (const button of document.querySelectorAll("[data-armed]")) {
-    button.textContent = button.dataset.armed;
-    delete button.dataset.armed;
-  }
+  for (const ui of Object.values(FORM_UI)) ui.armed = false;
+  drawForms();
 }
 
 $("connection-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const button = $("connection-form").querySelector(".save");
-  const body = { url: $("url").value, token: $("token").value };
-  button.textContent = "Testing…";
-  const saved = await write(() => call("PUT", "/api/connection", { version: deck.version, ...body }), "Connected. Saved.");
-  button.textContent = "Test and save";
+  const body = { url: connection.url, token: connection.token };
+  testing = true;
+  drawConnection();
+  const saved = await write(() => call("PUT", "/api/connection", { version, ...body }), "Connection saved.");
+  testing = false;
   if (saved) {
-    entities = new Map(); // another Home Assistant may know other entities
-    follow();
+    connectionTyped = true; // the token is not kept: the fields start again
+    resetEntities({ clear: true }); // another Home Assistant may know other entities
+    if (deck && !saveSync) follow();
   }
-});
-
-$("add-rule").addEventListener("click", () => {
-  const row = addRule({ entity: "", state: "", page: deck.pages[deck.pages.length - 1].name });
-  behaviourEdited();
-  row.querySelector(".rule-entity").focus();
+  drawConnection();
 });
 
 $("behaviour-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const body = behaviourForm();
-  await write(() => call("PUT", "/api/behaviour", { version, ...body }), "Saved. The deck is updated.", $("behaviour-form"));
+  const body = behaviour;
+  behaviourTyped = true; // saved or not, the fields start from what the file holds
+  await write(() => call("PUT", "/api/behaviour", { version, ...body }), "Configuration saved.", $("behaviour-form"));
 });
 
-$("brightness").addEventListener("input", () => {
-  $("brightness-value").textContent = `${$("brightness").value}%`;
-});
 $("brightness-form").addEventListener("submit", (event) => event.preventDefault());
-$("brightness").addEventListener("change", async () => {
-  const level = Number($("brightness").value);
+async function saveBrightness(level) {
   const form = $("brightness-form");
   const current = version === deck.version; // the forms below were filled from this file
   try {
@@ -1489,62 +1430,33 @@ $("brightness").addEventListener("change", async () => {
     say(error.message, false, form);
     deck = await read().catch(() => deck);
   }
-});
-
-/* --- the parts of a key --- */
-
-const partRows = () => [...document.querySelectorAll("#parts .part")];
-
-function fillParts(order, hidden) {
-  const wanted = order.length ? order : PARTS;
-  const note = $("parts").querySelector("small");
-  for (const part of wanted) {
-    const row = $("parts").querySelector(`[data-part="${part}"]`);
-    row.querySelector("input").checked = !hidden.includes(part);
-    $("parts").insertBefore(row, note);
-  }
-}
-
-function describeParts() {
-  const rows = partRows();
-  const shown = rows.filter((row) => row.querySelector("input").checked);
-  const names = shown.map((row) => row.querySelector(".switch span").textContent.toLowerCase());
-  $("parts-sum").textContent = shown.length === rows.length && rows.every((row, at) => row.dataset.part === PARTS[at]) ? "all" : names.join(", ");
-  rows.forEach((row, at) => {
-    const box = row.querySelector("input");
-    box.disabled = shown.length === 1 && box.checked; // something must be seen
-    row.querySelector(".up").disabled = at === 0;
-    row.querySelector(".down").disabled = at === rows.length - 1;
-  });
-}
-
-for (const row of partRows()) {
-  for (const way of ["up", "down"]) {
-    row.querySelector(`.${way}`).addEventListener("click", () => {
-      const other = way === "up" ? row.previousElementSibling : row.nextElementSibling;
-      if (!other || !other.classList.contains("part")) return;
-      row.parentElement.insertBefore(row, way === "up" ? other : other.nextElementSibling);
-      edited();
-      const same = row.querySelector(`.${way}`);
-      (same.disabled ? row.querySelector(way === "up" ? ".down" : ".up") : same).focus();
-    });
-  }
+  drawBrightness();
 }
 
 /* --- moving, copying and pages --- */
 
 const NAMES = { key: "key", dial: "knob", button: "button" };
 const slots = { key: () => deck.keys, dial: () => deck.dials, button: () => deck.buttons };
-const element = (kind, index) => (kind === "key" ? $("grid") : $(`${kind}s`)).children[index];
+
 const placeOf = (kind, index) => (kind === "key" ? `row ${Math.floor(index / COLUMNS) + 1}, key ${(index % COLUMNS) + 1}` : `${NAMES[kind]} ${index + 1}`);
 
 /* What happened, beside the deck; with a version, it can be taken back. */
+let told = { text: "", bad: false };
+
 function tell(text, bad, version) {
-  $("told").textContent = text;
-  $("told").classList.toggle("bad", Boolean(bad));
+  told = { text, bad: Boolean(bad) };
   undoable = version || null;
-  $("undo").hidden = !undoable;
-  $("told").parentElement.classList.toggle("shown", Boolean(text));
+  $("toast").classList.toggle("shown", Boolean(text));
+  drawTold();
+}
+
+function drawTold() {
+  shell?.mountTold($("toast"), {
+    ...told,
+    undo: Boolean(undoable),
+    busy: writing || !!saveSync || !deck?.version,
+    onUndo: undo,
+  });
 }
 
 function closeMenus() {
@@ -1560,7 +1472,6 @@ function toggleMenu(id, button) {
   if (open) $(id).querySelector("button:not([hidden]):not(:disabled)")?.focus();
 }
 
-$("more").addEventListener("click", () => toggleMenu("menu", $("more")));
 document.addEventListener("click", (event) => {
   if (!event.target.closest(".menu, [aria-haspopup]")) closeMenus();
 });
@@ -1572,40 +1483,33 @@ function movable(kind, index) {
 }
 
 function drawArrange() {
+  drawDeck();
   const kind = selected && selected.kind;
   const on = kind in NAMES && Boolean($("grid").children.length) && Boolean(slots[kind]()[selected.index].binding);
-  $("more").hidden = !on;
+  const locked = writing || !deck.version;
+  shell?.mountHeadActions($("head-actions"), { more: on, locked, onMore: (button) => toggleMenu("menu", button), onClose: closePanel });
   if (on) {
-    const locked = writing || !deck.version;
-    const own = movable(kind, selected.index);
-    $("copy").disabled = locked;
-    $("move").disabled = locked || !own;
-    $("more").disabled = locked;
-    $("move-hint").textContent = own ? "Swaps if the place is taken" : "Set on the first page: move it from there";
+    shell?.mountKeyMenu($("menu"), { locked, own: movable(kind, selected.index), onMove: startMove, onCopy: startCopy });
   } else $("menu").hidden = true;
   $("moving").hidden = !moving;
   $("note").hidden = Boolean(moving);
   if (moving) {
     const verb = moving.how === "copy" ? "Copy" : "Move";
     const many = moving.how === "copy" ? " You can choose several." : "";
-    $("moving").firstChild.textContent = `${verb} “${moving.name}”: choose a ${NAMES[moving.kind]}, on this or another page.${many}`;
-    $("moving").querySelector("button").textContent = moving.how === "copy" ? "Done" : "Cancel";
-  }
-  if (!$("grid").children.length) return;
-  for (const one of Object.keys(NAMES)) {
-    slots[one]().forEach((slot, index) => {
-      const made = element(one, index);
-      made.draggable = Boolean(deck.version) && !writing && movable(one, index);
-      made.classList.toggle("source", Boolean(moving) && moving.kind === one && moving.index === index && moving.page === deck.page);
-      made.classList.toggle("destination", Boolean(moving) && moving.kind === one && !slot.fixed);
+    shell?.mountMoving($("moving"), {
+      text: `${verb} “${moving.name}”: choose a ${NAMES[moving.kind]}, on this or another page.${many}`,
+      done: moving.how === "copy" ? "Done" : "Cancel",
+      onStop: stopMoving,
     });
   }
 }
 
 /* Run a change that is not a form being saved, and say how it went. */
 async function arrange(request, then) {
-  if (writing) return;
+  if (writing || saveSync || conflict || !deck?.version) return;
   writing = true;
+  refreshRequest++;
+  clearTimeout(timer);
   lockButtons();
   try {
     await request();
@@ -1664,91 +1568,57 @@ function startMoving(how, source) {
   draw();
 }
 
-$("move").addEventListener("click", () => {
+function startMove() {
   if (!mayLeave()) return;
   const { kind, index } = selected;
   startMoving("move", { kind, page: deck.page, index, name: nameOf(slots[kind]()[index].binding) });
-});
-$("copy").addEventListener("click", () => {
+}
+
+function startCopy() {
   if (!mayLeave()) return;
   copy((source) => startMoving("copy", source));
-});
+}
 
 function stopMoving() {
   moving = null;
   draw();
 }
 
-$("moving").querySelector("button").addEventListener("click", stopMoving);
 
-/* --- backup and diagnostics --- */
+/* --- backup and diagnostics: the System tab asks for these --- */
 
-let restoring = null; // the file looked at, waiting for a yes
+const systemApi = {
+  call,
+  async check(file) {
+    return (await ask("POST", "/api/restore/check", file)).json();
+  },
+  async download(url, say) {
+    say("");
+    try {
+      const reply = await ask("GET", url);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(await reply.blob());
+      link.download = /filename="([^"]+)"/.exec(reply.headers.get("Content-Disposition"))[1];
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      say(`Downloaded ${link.download}`, true);
+    } catch (error) {
+      say(error.message);
+    }
+  },
+  restore(file, forget) {
+    if (!mayLeave()) return;
+    const url = `/api/restore?version=${encodeURIComponent(deck.version)}`;
+    arrange(() => call("POST", url, file), () => {
+      half.clear();
+      forget();
+      select({ kind: "settings" }, true);
+      tell("Restored. The deck is updated.", false, deck.version);
+    });
+  },
+};
 
-function forgetRestore() {
-  restoring = null;
-  $("restore-ask").hidden = true;
-  $("restore-file").value = "";
-}
-
-async function download(url, section) {
-  say("", false, section);
-  try {
-    const reply = await ask("GET", url);
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(await reply.blob());
-    link.download = /filename="([^"]+)"/.exec(reply.headers.get("Content-Disposition"))[1];
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-    say(`Downloaded ${link.download}`, true, section);
-  } catch (error) {
-    say(error.message, false, section);
-  }
-}
-
-const counted = (number, word) => `${number} ${word}${number === 1 ? "" : "s"}`;
-
-$("backup-get").addEventListener("click", () => download("/api/backup", $("backup")));
-$("diagnostics-get").addEventListener("click", () => download("/api/diagnostics", $("diagnostics")));
-$("restore-pick").addEventListener("click", () => {
-  forgetRestore(); // the same file can be chosen again
-  $("restore-file").click();
-});
-$("restore-cancel").addEventListener("click", () => {
-  forgetRestore();
-  $("restore-pick").focus();
-});
-$("restore-file").addEventListener("change", async () => {
-  const file = $("restore-file").files[0];
-  if (!file) return;
-  say("", false, $("backup"));
-  try {
-    const found = await (await ask("POST", "/api/restore/check", file)).json();
-    restoring = file;
-    $("restore-name").textContent = file.name;
-    const holds = [counted(found.pages, "page"), counted(found.keys, "key"), counted(found.knobs, "knob")].join(" · ");
-    const missing = found.missing.length ? `. Pictures not here, copy them next to keys.yaml: ${found.missing.join(", ")}` : "";
-    $("restore-found").textContent = holds + missing;
-    $("restore-ask").hidden = false;
-    $("restore-go").focus();
-  } catch (error) {
-    forgetRestore();
-    say(error.message, false, $("backup"));
-  }
-});
-$("restore-go").addEventListener("click", () => {
-  if (!restoring || !mayLeave()) return;
-  const file = restoring;
-  const url = `/api/restore?version=${encodeURIComponent(deck.version)}`;
-  arrange(() => call("POST", url, file), () => {
-    half.clear();
-    forgetRestore();
-    select({ kind: "settings" }, true);
-    tell("Restored. The deck is updated.", false, deck.version);
-  });
-});
-
-$("undo").addEventListener("click", () => {
+function undo() {
   if (!undoable || !mayLeave()) return;
   const version = undoable;
   arrange(() => call("POST", "/api/undo", { version }), () => {
@@ -1758,7 +1628,7 @@ $("undo").addEventListener("click", () => {
     }
     tell("Undone. The deck is updated.");
   });
-});
+}
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
@@ -1779,68 +1649,72 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-function dragControl(made, kind, index) {
+function dragControl(kind, index) {
   const takes = () => dragged && dragged.kind === kind && !(kind === "key" && deck.keys[index].fixed);
-  made.addEventListener("dragstart", (event) => {
-    dragged = { kind, index, page: deck.page };
-    event.dataTransfer.setData("text/plain", NAMES[kind]);
-    event.dataTransfer.effectAllowed = "move";
-  });
-  made.addEventListener("dragover", (event) => {
-    if (!takes()) return;
-    event.preventDefault();
-    made.classList.add("target");
-  });
-  made.addEventListener("dragleave", () => made.classList.remove("target"));
-  made.addEventListener("drop", (event) => {
-    made.classList.remove("target");
-    if (!takes()) return;
-    event.preventDefault();
-    const from = dragged;
-    dragged = null;
-    // Asked once the gesture is over: a question during it would break it off.
-    setTimeout(() => { if (mayLeave()) moveTo(from, index); });
-  });
-  made.addEventListener("dragend", () => { dragged = null; clearTimeout(hoverTimer); });
+  return {
+    onDragStart: (event) => {
+      dragged = { kind, index, page: deck.page };
+      event.dataTransfer.setData("text/plain", NAMES[kind]);
+      event.dataTransfer.effectAllowed = "move";
+    },
+    onDragOver: (event) => {
+      if (!takes()) return;
+      event.preventDefault();
+      event.currentTarget.classList.add("target");
+    },
+    onDragLeave: (event) => event.currentTarget.classList.remove("target"),
+    onDrop: (event) => {
+      event.currentTarget.classList.remove("target");
+      if (!takes()) return;
+      event.preventDefault();
+      const from = dragged;
+      dragged = null;
+      // Asked once the gesture is over: a question during it would break it off.
+      setTimeout(() => { if (mayLeave()) moveTo(from, index); });
+    },
+    onDragEnd: () => { dragged = null; clearTimeout(hoverTimer); },
+  };
 }
 
 // A page tab can be dragged to another place; a control held over it opens the page.
-function dragTab(made, one) {
-  made.draggable = one.name !== HOME;
-  made.addEventListener("dragstart", (event) => {
-    dragged = { tab: one.name };
-    event.dataTransfer.setData("text/plain", one.title);
-    event.dataTransfer.effectAllowed = "move";
-  });
-  made.addEventListener("dragenter", () => {
-    if (!dragged || dragged.tab) return;
-    clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => {
-      if (dirty) tell("Save your changes before moving to another page.", true);
-      else showPage(one.name);
-    }, 600);
-  });
-  made.addEventListener("dragleave", (event) => {
-    if (made.contains(event.relatedTarget)) return; // still over the tab
-    clearTimeout(hoverTimer);
-    made.classList.remove("target");
-  });
-  made.addEventListener("dragover", (event) => {
-    if (!dragged || !dragged.tab || one.name === HOME || dragged.tab === one.name) return;
-    event.preventDefault();
-    made.classList.add("target");
-  });
-  made.addEventListener("drop", (event) => {
-    if (!dragged || !dragged.tab) return;
-    event.preventDefault();
-    const name = dragged.tab;
-    dragged = null;
-    const names = deck.pages.map((other) => other.name);
-    const forward = names.indexOf(name) < names.indexOf(one.name);
-    const before = forward ? names[names.indexOf(one.name) + 1] ?? null : one.name;
-    setTimeout(() => reorder(name, before));
-  });
-  made.addEventListener("dragend", () => { dragged = null; });
+function dragTab(one) {
+  return {
+    draggable: one.name !== HOME,
+    onDragStart: (event) => {
+      dragged = { tab: one.name };
+      event.dataTransfer.setData("text/plain", one.title);
+      event.dataTransfer.effectAllowed = "move";
+    },
+    onDragEnter: () => {
+      if (!dragged || dragged.tab) return;
+      clearTimeout(hoverTimer);
+      hoverTimer = setTimeout(() => {
+        if (dirty) tell("Save your changes before moving to another page.", true);
+        else showPage(one.name);
+      }, 600);
+    },
+    onDragLeave: (event) => {
+      if (event.currentTarget.contains(event.relatedTarget)) return; // still over the tab
+      clearTimeout(hoverTimer);
+      event.currentTarget.classList.remove("target");
+    },
+    onDragOver: (event) => {
+      if (!dragged || !dragged.tab || one.name === HOME || dragged.tab === one.name) return;
+      event.preventDefault();
+      event.currentTarget.classList.add("target");
+    },
+    onDrop: (event) => {
+      if (!dragged || !dragged.tab) return;
+      event.preventDefault();
+      const name = dragged.tab;
+      dragged = null;
+      const names = deck.pages.map((other) => other.name);
+      const forward = names.indexOf(name) < names.indexOf(one.name);
+      const before = forward ? names[names.indexOf(one.name) + 1] ?? null : one.name;
+      setTimeout(() => reorder(name, before));
+    },
+    onDragEnd: () => { dragged = null; },
+  };
 }
 
 function reorder(name, before) {
@@ -1866,14 +1740,13 @@ function step(way) {
   reorder(name, way < 0 ? other : names[names.indexOf(other) + 1] ?? null);
 }
 
-$("page-edit").addEventListener("click", () => {
+function editPage() {
   closeMenus();
   if (isSelected("page", deck.page) || !mayLeave()) return;
   select({ kind: "page", index: deck.page });
-});
-$("page-left").addEventListener("click", () => step(-1));
-$("page-right").addEventListener("click", () => step(1));
-$("page-duplicate").addEventListener("click", () => {
+}
+
+function duplicatePage() {
   closeMenus();
   if (!mayLeave()) return;
   const name = deck.page;
@@ -1883,7 +1756,7 @@ $("page-duplicate").addEventListener("click", () => {
     closeInspector();
     tell("Page duplicated.", false, deck.version);
   });
-});
+}
 
 window.addEventListener("beforeunload", (event) => { if (dirty) event.preventDefault(); });
 

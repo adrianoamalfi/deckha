@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "deckha"
-version = "0.2.0"
+version = "0.3.0"
 description = "Bridge Ulanzi D200X to Home Assistant on Raspberry Pi"
 readme = "README.md"
 license = "MIT"
@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-cov>=5", "ruff", "mypy>=1.10", "pip-audit>=2.7", "types-PyYAML"]
 
 [project.scripts]
 deckha = "deckha.cli:main"
@@ -43,12 +43,13 @@ Issues = "https://github.com/adrianoamalfi/deckha/issues"
 include = ["deckha*"]
 
 [tool.setuptools.package-data]
-deckha = ["assets/*", "web/static/*"]
+deckha = ["assets/*", "web/static/*", "web/static/ui/*", "web/static/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+addopts = "--cov=deckha --cov-report=term-missing:skip-covered"
 filterwarnings = ["error"]
 
 [tool.ruff]
@@ -59,3 +60,44 @@ extend-exclude = [".claude", ".scaffold-backup", "site/node_modules"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.coverage.report]
+# Quality scale, Silver: more than 95% of the code is covered. The measured value was 96% on 2026-12-06.
+fail_under = 95
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["deckha"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+
+# Typing debt on 2026-12-06: these modules do not pass the default checks yet. Remove a module
+# from this list when it is fixed; never add one.
+[[tool.mypy.overrides]]
+module = [
+  "deckha.bridge.core", "deckha.bridge.config", "deckha.bridge.commands", "deckha.bridge.net",
+  "deckha.bridge.params", "deckha.bridge.window", "deckha.diagnostics", "deckha.ha.client",
+  "deckha.hid.protocol", "deckha.renderer.render", "deckha.report", "deckha.web.auth",
+  "deckha.web.server", "deckha.web.store",
+]
+ignore_errors = true
+
+# Modules that already pass the strict checks stay strict (mypy takes `strict` only globally,
+# so its flags are listed here).
+[[tool.mypy.overrides]]
+module = [
+  "deckha", "deckha.bridge", "deckha.bridge.health", "deckha.bridge.rest", "deckha.bridge.watchdog",
+  "deckha.ha", "deckha.hid", "deckha.hid.layout", "deckha.renderer", "deckha.renderer.tokens",
+  "deckha.web",
+]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_calls = true
+disallow_untyped_decorators = true
+disallow_any_generics = true
+disallow_subclassing_any = true
+no_implicit_reexport = true
+warn_return_any = true
+strict_equality = true

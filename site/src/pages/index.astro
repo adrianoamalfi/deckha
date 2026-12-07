@@ -8,7 +8,7 @@ import brandLogo from "../assets/brand/deckha-lockup-dark.png";
 
 const repository = "https://github.com/adrianoamalfi/deckha";
 const productPage = "https://www.ulanzi.de/it/products/d200x-creative-deck?variant=42163985940535";
-const release = "v0.2.0";
+const release = "v0.3.0";
 const newIssue = `${repository}/issues/new/choose`;
 const title = "DeckHA — Open-source control deck for Home Assistant";
 const description = "An independent, open-source bridge that turns the Ulanzi D200X into a physical control deck for Home Assistant.";
@@ -154,7 +154,7 @@ const order = `actions:
         <div>
           <p class="section-code">04 / ROTARY CONTROL</p>
           <h2 id="knobs" class="title">Turn a knob, watch the value.</h2>
-          <p class="lead">Dim a lamp, raise the volume, set the temperature or move a blind. Touch the key of a lamp, a thermostat or a player and the knobs take its settings for a moment: colour, mode, track or source. The wide window follows your hand, then goes back to the clock, the music that is playing or the readings you picked.</p>
+          <p class="lead">Dim a lamp, raise the volume, set the temperature or move a blind. Touch the key of a lamp, a fan, a thermostat or a player to use its settings on the knobs. The wide window follows your hand, then goes back to the clock, music, readings or current weather.</p>
           <p class="mt-6"><a class="link" href={at("docs/knobs/")}>Knobs</a> and <a class="link" href={at("docs/wide-window/")}>the wide window</a></p>
         </div>
         <div class="grid gap-4">
@@ -162,6 +162,7 @@ const order = `actions:
           <img class="shot w-full" src={at("deck/window-tuning.png")} width="458" height="196" alt="The wide window after a touch of the desk lamp: a column for brightness, colour temperature and colour" loading="lazy" />
           <img class="shot w-full" src={at("deck/window-playing.png")} width="458" height="196" alt="The wide window showing a track with its cover, artist and progress" loading="lazy" />
           <img class="shot w-full" src={at("deck/window-values.png")} width="458" height="196" alt="The wide window showing indoor temperature, humidity and weather" loading="lazy" />
+          <img class="shot w-full" src={at("deck/window-weather.png")} width="458" height="196" alt="The current weather on the wide window, with temperature, condition, humidity and wind" loading="lazy" />
         </div>
       </section>
 
@@ -186,9 +187,9 @@ const order = `actions:
       <section class="wrap py-16 sm:py-24" aria-labelledby="editor">
         <p class="section-code">06 / CONFIGURATION</p>
         <h2 id="editor" class="title">Set it up in your browser.</h2>
-        <p class="lead">Type the code shown on the deck, pick a key and see how it will look before you save. Prefer files? <code>keys.yaml</code> is still yours to edit, and saving keeps your comments.</p>
+        <p class="lead">Type the code shown on the deck, choose what a key shows or controls and check the preview before saving. Manage alarm codes under Home Assistant settings and find backups, diagnostics and the installed version under System.</p>
         <div class="mt-10 grid items-start gap-6 md:grid-cols-[1fr_15rem]">
-          <img class="shot" src={at("editor/key.webp")} width="2560" height="1720" alt="The web editor: the deck on the left, the settings of the Desk key on the right" loading="lazy" />
+          <img class="shot" src={at("editor/reading.webp")} width="2560" height="1720" alt="The web editor with a sensor selected for a key’s Shows field and the reading in the preview" loading="lazy" />
           <img class="shot mx-auto max-w-60" src={at("editor/phone.webp")} width="780" height="1688" alt="The same editor on a phone" loading="lazy" />
         </div>
         <p class="mt-6"><a class="link" href={at("docs/web-editor/")}>The web editor</a></p>
@@ -214,7 +215,7 @@ const order = `actions:
             </div>
             <p class="mt-6 text-dim">The first time, the deck then shows an address. Open it, sign in, paste your token and choose your keys. <a class="link text-text" href={at("docs/getting-started/")}>Getting started</a></p>
             <p class="token-note"><strong>Network note:</strong> If Home Assistant’s URL starts with <code>http://</code>, the token travels unencrypted. Keep DeckHA and Home Assistant on your trusted local network; do not expose the editor to the internet.</p>
-            <p class="mt-4 text-dim">Unlocking, alarm panels, opening valves and opening garage, gate or door covers are refused unless the key asks you to hold it. Scenes and scripts are not inspected: <a class="link text-text" href={at("docs/safety/")}>read about safety</a>.</p>
+            <p class="mt-4 text-dim">Unlocking, disarming or triggering an alarm, opening valves and opening garage, gate or door covers require a long press. Scenes and scripts are not inspected. <a class="link text-text" href={at("docs/safety/")}>Read about safety</a>.</p>
           </div>
         </div>
       </section>

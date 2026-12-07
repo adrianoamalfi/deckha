@@ -1,0 +1,113 @@
+/* The reset and the look of the plain elements. Components build on these. */
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  * {
+    margin: 0;
+    padding: 0;
+  }
+  [hidden] {
+    /* biome-ignore lint/complexity/noImportantStyles: hidden must win over any display rule */
+    display: none !important;
+  }
+  img,
+  svg {
+    display: block;
+    max-width: 100%;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+@layer base {
+  @font-face {
+    font-family: Inter;
+    src: url(/inter.ttf);
+    font-weight: 100 900;
+  }
+
+  body {
+    background: var(--color-bg);
+    color: var(--color-text);
+    font: var(--text-m) / var(--leading) var(--font-sans);
+    min-height: 100vh;
+  }
+  h1 {
+    text-wrap: balance;
+    font-size: var(--text-xl);
+    font-weight: var(--weight-bold);
+  }
+  h2 {
+    font-size: var(--text-l);
+    font-weight: var(--weight-bold);
+  }
+  h3 {
+    font-size: var(--text-m);
+    font-weight: var(--weight-bold);
+  }
+  small {
+    display: block;
+    font-weight: 400;
+    margin-top: var(--space-1);
+    color: var(--color-dim);
+    font-size: var(--text-s);
+  }
+  a {
+    color: var(--color-focus);
+  }
+  code,
+  pre {
+    font-family: var(--font-mono);
+  }
+
+  :focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  button {
+    min-height: var(--target);
+    padding: var(--space-2) var(--space-4);
+    background: var(--color-raised);
+    border: var(--line-width) solid var(--color-edge);
+    border-radius: var(--radius-2);
+    cursor: pointer;
+    font-weight: var(--weight-bold);
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select,
+  textarea {
+    width: 100%;
+    min-height: var(--target);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-bg);
+    border: var(--line-width) solid var(--color-edge);
+    border-radius: var(--radius-2);
+  }
+
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select,
+  textarea {
+    font-size: 1rem; /* smaller than this, a phone zooms into the field */
+  }
+  input::placeholder {
+    color: var(--color-dim);
+  }
+  input:disabled,
+  select:disabled {
+    opacity: 0.55;
+  }
+}

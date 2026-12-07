@@ -1,0 +1,38 @@
+{
+  "libraries": {
+    "preact": {
+      "version": "11.3.0",
+      "license": "MIT",
+      "integrity": "sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==",
+      "files": {
+        "preact.mjs": {
+          "from": "package/dist/preact.mjs",
+          "sha256": "948b322c19f2fe6f0e9a8ba7f893fe5336666f2c731809f108dcefe4f8b84911"
+        },
+        "hooks.mjs": {
+          "from": "package/hooks/dist/hooks.mjs",
+          "sha256": "91913b8fb8216675f66473362cb58359090f90d0e2bf8f1596aa07f2f6e2501a"
+        },
+        "LICENSE-preact": {
+          "from": "package/LICENSE",
+          "sha256": "1fe6958409c8c257a70c587a18b6f7f412b179b456630790d30b2ec9a8e4b7d4"
+        }
+      }
+    },
+    "htm": {
+      "version": "3.1.1",
+      "license": "Apache-2.0",
+      "integrity": "sha512-983Vyg8NwUE7JkZ6NmOqpCZ+sh1bKv2iYTlUkzlWmA5JD2acKoxd4KVxbMmxX/85mtfdnDmTFoNKcg5DGAvxNQ==",
+      "files": {
+        "htm.mjs": {
+          "from": "package/dist/htm.mjs",
+          "sha256": "ab33dd3f38059b9be4d5f5350128eefb2356639c4e0bbe9d9e8b3ba75847e9e4"
+        },
+        "LICENSE-htm": {
+          "from": "package/LICENSE",
+          "sha256": "740725f7252e750af735d0028cc534970772f513331e9f68150fede8fb3ce00f"
+        }
+      }
+    }
+  }
+}

@@ -7,6 +7,9 @@ build/
 *.egg
 .ruff_cache/
 
+# Rust build artifacts
+/target/
+
 # Private config (contains HA tokens)
 keys.yaml
 !examples/keys.yaml
@@ -16,6 +19,9 @@ image/work/
 image/output/
 *.img
 *.img.xz
+
+# GUI checks
+tools/gui/node_modules/
 
 # Website build
 site/node_modules/
@@ -34,3 +40,17 @@ site/.astro/
 
 # Locally installed agent skills
 .claude/skills/
+
+# Coverage data
+.coverage
+htmlcov/
+
+# Local tool state, not part of the project
+/capture/
+/inbox/
+/investigation.cany/
+/pinned/
+/craft.json
+/feed.json
+/usage.json
+/build-activity.log

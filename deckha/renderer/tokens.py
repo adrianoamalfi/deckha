@@ -74,6 +74,9 @@ TRACK_ARTIST_SIZE = 26
 TRACK_TIME_SIZE = 22
 SMALL_MIN_SIZE = 22
 READING_ICON_SIZE = 46
+WEATHER_ICON_SIZE = 92
+WEATHER_VALUE_SIZE = 66
+WEATHER_CONDITION_SIZE = 32
 READING_VALUE_SIZE = 50
 READING_VALUE_MIN_SIZE = 22
 READING_LABEL_SIZE = 26
@@ -134,10 +137,16 @@ _WORDS = {
     "hold": "HOLD",
     "starting": "STARTING",
 }
-_DOMAIN_WORDS = {"cover": ("OPEN", "CLOSED"), "lock": ("UNLOCKED", "LOCKED")}
+_DOMAIN_WORDS = {
+    "cover": ("OPEN", "CLOSED"),
+    "lock": ("UNLOCKED", "LOCKED"),
+    "alarm_control_panel": ("ARMED", "DISARMED"),
+}
 
 
-def word(domain: str, view: str, value: int | None = None) -> str:
+def word(domain: str, view: str, value: int | str | None = None) -> str:
+    if isinstance(value, str):
+        return value
     if view == "on" and value is not None:
         return f"{value}%"
     if view in ("on", "off") and domain in _DOMAIN_WORDS:

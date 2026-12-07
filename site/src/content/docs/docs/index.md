@@ -23,7 +23,7 @@ and both buttons. See
 <figure class="wide"><img class="screen" src="/deckha/deck/board-home.png" alt="DeckHA's illustrated first page: lamps, coffee and fan on, heating and speaker with level bars, and the wide display with temperature, humidity and weather" width="1100" height="672" loading="lazy" /><figcaption>Interface illustration drawn by DeckHA with invented data; it is not a photograph of the D200X.</figcaption></figure>
 
 :::caution[Alpha]
-The latest release is **v0.2.0 Alpha**: DeckHA is young, and things can still break or change.
+The latest release is **v0.3.0 Alpha**. DeckHA is young, and things can still break or change.
 [What is new](./status/) · [Report a problem on GitHub](https://github.com/adrianoamalfi/deckha/issues/new/choose)
 :::
 

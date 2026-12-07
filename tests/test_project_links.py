@@ -14,10 +14,11 @@ def text(path: str) -> str:
 
 
 def test_the_editor_links_to_the_project_and_its_issues():
-    page = text("deckha/web/static/index.html")
+    page = text("deckha/web/static/ui/system.mjs")  # the System tab holds the links
     assert f'href="{REPOSITORY}"' in page
     assert f'href="{ISSUES}/new/choose"' in page
-    assert page.count('rel="noopener noreferrer"') >= 2  # both open away from the editor
+    assert page.count("<${ExternalLink}") >= 2  # both open away from the editor
+    assert 'rel="noopener noreferrer"' in text("deckha/web/static/ui/content.mjs")
 
 
 def test_the_documents_say_where_to_report_a_problem():

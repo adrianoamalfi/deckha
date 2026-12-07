@@ -8,7 +8,7 @@ from PIL import Image
 
 from conftest import wait_until
 from deckha.bridge.config import HOME, BridgeConfig
-from deckha.bridge.window import NowPlaying, PageName, Readings
+from deckha.bridge.window import NowPlaying, NowWeather, PageName, Readings
 from deckha.hid.layout import WIDE_KEY, WIDE_SIZE
 from test_pages import Deck, configured
 
@@ -271,3 +271,40 @@ async def test_a_position_without_a_time_does_not_keep_waking_deckha(tmp_path, f
         await d.shows(NowPlaying, elapsed=10)
         await asyncio.sleep(0.1)
         assert d.bridge._tick is None
+
+
+WEATHER_BODY = """
+window:
+  views: [clock, weather]
+  weather: weather.home
+keys:
+  0: {tap: {entity: light.desk}}
+"""
+
+
+def sunny(ha, state="sunny", **attributes):
+    ha.states["weather.home"] = {
+        "entity_id": "weather.home",
+        "state": state,
+        "attributes": {"temperature": 19, "humidity": 55} | attributes,
+    }
+
+
+async def test_the_weather_is_one_of_the_views_and_follows_home_assistant(tmp_path, fake_ha):
+    sunny(fake_ha)
+    async with Window(tmp_path, fake_ha, WEATHER_BODY) as d:
+        await d.shows(None)
+        d.tap_window()
+        await d.shows(NowWeather, temperature="19°", condition="Sunny", details="55%")
+        assert Image.open(io.BytesIO(d.deck.window)).size == WIDE_SIZE
+        sunny(fake_ha, "rainy", temperature=9)
+        await fake_ha.push(fake_ha.states["weather.home"])
+        await d.shows(NowWeather, temperature="9°", condition="Rain")
+
+
+async def test_the_weather_is_skipped_while_the_entity_has_nothing(tmp_path, fake_ha):
+    sunny(fake_ha, "unavailable")
+    async with Window(tmp_path, fake_ha, WEATHER_BODY) as d:
+        d.tap_window()
+        await asyncio.sleep(0.1)
+        await d.shows(None)

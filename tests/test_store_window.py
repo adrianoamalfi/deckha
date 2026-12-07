@@ -136,7 +136,8 @@ def test_saving_what_is_already_there_writes_nothing(store):
     [
         WindowForm([]),
         WindowForm(["clock", "clock"]),
-        WindowForm(["weather"]),
+        WindowForm(["calendar"]),
+        WindowForm(["clock"], "", "light.desk"),
         WindowForm(["clock"], "light.desk"),
     ],
 )

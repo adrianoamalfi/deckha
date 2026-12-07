@@ -18,7 +18,10 @@ from deckha.diagnostics import run_deck_test
 from deckha.ha.client import HAAuthError, HAError, fetch_states
 from deckha.hid.detect import find_decks
 from deckha.hid.device import DeckDevice, DeckNotAvailableError
+from deckha.hid.transport import DeckTransport
 from deckha.web.server import WebEditor
+
+logger = logging.getLogger(__name__)
 
 EXIT_NO_DECK = 2
 EXIT_BAD_TOKEN = 3
@@ -164,6 +167,30 @@ def _detect() -> int:
     return 0
 
 
+_DECK_POLL_SECONDS = 2.0
+
+
+async def _wait_for_deck(
+    deck: DeckTransport, stop_event: asyncio.Event, poll: float = _DECK_POLL_SECONDS
+) -> bool:
+    """Wait until a D200X is on USB; False if a stop arrived first.
+
+    A missing deck is said once, and again when it is back: restarting the service every few seconds
+    would fill the journal, which lives on the SD card.
+    """
+    if deck.available():
+        return True
+    logger.warning("No D200X found on USB: waiting for it to be connected")
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), poll)
+        except TimeoutError:
+            if deck.available():
+                logger.info("D200X found on USB")
+                return True
+    return False
+
+
 async def _run(bridge: DeckBridge, editor: WebEditor | None = None) -> bool:
     """Run until a signal arrives or the deck disappears; True in the second case."""
     loop = asyncio.get_event_loop()
@@ -194,11 +221,14 @@ async def _run(bridge: DeckBridge, editor: WebEditor | None = None) -> bool:
 
     if editor:
         bridge.editor_address = lambda: editor_url(editor.host, editor.port)
+        editor.on_restart = stop_event.set
 
     try:
         alive = watchdog.from_environment()
         if alive:
             background.append(asyncio.create_task(alive.run(bridge.healthy)))
+        if not await _wait_for_deck(bridge.deck, stop_event):
+            return False  # stopped while the deck was missing
         await bridge.start()
         background.append(asyncio.create_task(health.report(bridge)))
         if editor and not await editor.start():
